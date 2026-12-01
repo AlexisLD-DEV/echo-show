@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>La Société — Bureau des débats</title><link rel="stylesheet" href="/styles.css"><script defer src="/app.js"></script></head>
+<body><header><span class="mark" aria-hidden="true">◧</span><strong>La Société</strong><span class="divider"></span>Bureau des débats</header>
+<main><aside class="panel config"><h2>Composer la table</h2><form id="form">
+<label for="topic">Sujet du débat</label><textarea id="topic" required maxlength="1000" rows="2">Faut-il rendre le vote obligatoire ?</textarea>
+<div class="chips" id="chips" aria-label="Sujets suggérés"></div>
+<div class="row"><h3>Sièges</h3><div class="counter"><button type="button" id="minus" aria-label="Retirer un siège">−</button><output id="count"></output><button type="button" id="plus" aria-label="Ajouter un siège">+</button></div></div>
+<div id="seats"></div><button class="primary" id="launch">Lancer le débat <span>→</span></button></form></aside>
+<section class="panel live"><div class="row"><h2>Débat en direct</h2><span id="status">En préparation</span></div>
+<h1 id="title">Faut-il rendre le vote obligatoire ?</h1>
+<div class="meter"><label for="tension">Tension</label><progress id="tension" value="0" max="100"></progress><span id="level">—</span><button id="stop" hidden>Arrêter</button></div>
+<div id="summary" hidden></div><p id="notice" role="status"></p>
+<div id="thread" role="log" aria-label="Répliques"><div class="empty"><span aria-hidden="true">“</span><h3>La parole est à la table</h3><p>Lancez le débat pour lire les premières répliques.</p></div></div></section>
+<aside class="panel history"><div class="row"><h2>Historique</h2><output id="total">0</output></div><div id="history"></div></aside></main></body></html>

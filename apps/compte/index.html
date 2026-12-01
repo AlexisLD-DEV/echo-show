@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=960, initial-scale=1">
+<title>Compte</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; background: #0a0b0f; color: #eef1f6;
+    font-family: "Helvetica Neue", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    touch-action: none; cursor: pointer;
+  }
+  #fond {
+    position: fixed; inset: 0;
+    background: radial-gradient(120% 90% at 18% 8%, var(--halo) 0%, transparent 62%),
+                radial-gradient(90% 80% at 90% 100%, var(--halo2) 0%, transparent 60%);
+    opacity: .55; transition: opacity .6s ease;
+  }
+  #grain {
+    position: fixed; inset: 0; pointer-events: none; opacity: .05;
+    background-image: repeating-linear-gradient(0deg, #fff 0 1px, transparent 1px 3px);
+  }
+  #haut {
+    position: fixed; top: 18px; left: 26px; right: 26px;
+    display: flex; align-items: center; font-size: 13px; letter-spacing: 3px;
+    color: #6f7787; text-transform: uppercase;
+  }
+  #haut .heure { letter-spacing: 2px; }
+  #haut .idx { margin-left: auto; display: flex; gap: 7px; align-items: center; }
+  #haut .idx i {
+    width: 6px; height: 6px; border-radius: 50%; background: #2b3140;
+    transition: background .35s ease, transform .35s ease;
+  }
+  #haut .idx i.on { background: var(--accent); transform: scale(1.5); }
+
+  #centre {
+    position: fixed; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 0;
+  }
+  #j {
+    display: flex; align-items: center; gap: 16px;
+    font-weight: 200; line-height: .82; letter-spacing: 0;
+  }
+  #j .lettre {
+    font-size: 128px; letter-spacing: 0; color: var(--accent);
+    opacity: .8; font-weight: 200;
+  }
+  #j .nombre {
+    font-size: 176px; font-variant-numeric: tabular-nums; letter-spacing: -10px;
+  }
+  #j .nombre.petit { font-size: 118px; letter-spacing: -4px; }
+  #nom {
+    margin-top: 14px; font-size: 30px; font-weight: 300; letter-spacing: .6px;
+    color: #e7ebf2; text-align: center; max-width: 800px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  #quand {
+    margin-top: 8px; font-size: 14px; letter-spacing: 2.6px; text-transform: uppercase;
+    color: #79818f;
+  }
+  #rail {
+    margin-top: 26px; width: 460px; height: 2px; background: #1b2029; border-radius: 2px;
+    overflow: hidden;
+  }
+  #rail .jauge {
+    height: 100%; width: 0; background: var(--accent); border-radius: 2px;
+    transition: width 1.4s cubic-bezier(.22,.61,.36,1);
+  }
+  #sous {
+    margin-top: 10px; font-size: 11px; letter-spacing: 2.4px; color: #4d5563; text-transform: uppercase;
+  }
+  .jour-j {
+    animation: souffle 2.6s ease-in-out infinite;
+  }
+  @keyframes souffle {
+    0%, 100% { opacity: .82; transform: scale(1); }
+    50% { opacity: 1; transform: scale(1.018); }
+  }
+  #vide {
+    position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+    flex-direction: column; gap: 12px; text-align: center;
+  }
+  #vide.on { display: flex; }
+  #vide h2 { margin: 0; font-size: 26px; font-weight: 300; letter-spacing: .5px; }
+  #vide p { margin: 0; font-size: 13px; color: #79818f; letter-spacing: 1.6px; max-width: 620px; line-height: 1.7; }
+  #vide code { color: #9fb0c8; font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="fond"></div>
+<div id="grain"></div>
+<div id="haut">
+  <span class="heure" id="heure"></span>
+  <span class="idx" id="idx"></span>
+</div>
+<div id="centre">
+  <div id="j"><span class="lettre">J</span><span class="nombre" id="nombre">—</span></div>
+  <div id="nom"></div>
+  <div id="quand"></div>
+  <div id="rail"><div class="jauge" id="jauge"></div></div>
+  <div id="sous"></div>
+</div>
+<div id="vide">
+  <h2>Aucune date à venir</h2>
+  <p>Publie une liste dans <code>kv/compte</code> :<br>
+     <code>{"dates":[{"nom":"Noël","quand":"2026-12-25"}]}</code><br>
+     un tap relance la lecture.</p>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var CLE  = new URLSearchParams(location.search).get("k") || "";
+  var BASE = location.pathname.replace(/\/apps\/.*$/, "").replace(/\/$/, "");
+
+  // Liste par défaut : remplacée dès qu'une liste est publiée dans kv/compte.
+  var DEFAUT = [
+    { nom: "Noël",          quand: "2026-12-25", accent: "#f3b26a", halo: "#3a2a14" },
+    { nom: "Nouvel An",     quand: "2027-01-01", accent: "#8fd0ff", halo: "#12293a" },
+    { nom: "Printemps",     quand: "2027-03-20", accent: "#9be8b4", halo: "#12301f" }
+  ];
+
+  var ACCENTS = ["#f3b26a", "#8fd0ff", "#9be8b4", "#e2a0ff", "#ff9d9d", "#ffe27a"];
+  var HALOS   = ["#3a2a14", "#12293a", "#12301f", "#2c1738", "#3a1717", "#3a3312"];
+
+  var dates = DEFAUT.slice();
+  var i = 0;
+
+  var elNombre = document.getElementById("nombre");
+  var elNom    = document.getElementById("nom");
+  var elQuand  = document.getElementById("quand");
+  var elJauge  = document.getElementById("jauge");
+  var elRail   = document.getElementById("rail");
+  var elSous   = document.getElementById("sous");
+  var elIdx    = document.getElementById("idx");
+  var elVide   = document.getElementById("vide");
+  var elCentre = document.getElementById("centre");
+  var elJ      = document.getElementById("j");
+
+  function minuit(d) {
+    var x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    return x.getTime();
+  }
+  function joursEntre(a, b) {           // jours calendaires, jamais d'arrondi flottant
+    return Math.round((minuit(b) - minuit(a)) / 86400000);
+  }
+  function parseDate(s) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || "").trim());
+    if (!m) return null;
+    var d = new Date(+m[1], +m[2] - 1, +m[3]);
+    if (d.getFullYear() !== +m[1] || d.getMonth() !== +m[2] - 1 || d.getDate() !== +m[3]) return null;
+    return d;
+  }
+  function fr(d) {
+    return d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  }
+
+  function garder(liste) {
+    var out = [];
+    for (var k = 0; k < liste.length; k++) {
+      var o = liste[k] || {};
+      var d = parseDate(o.quand);
+      if (!d || !o.nom) continue;
+      var j = joursEntre(new Date(), d);
+      if (j < 0) continue;                                  // date passée : on l'oublie
+      out.push({
+        nom: String(o.nom).slice(0, 60), d: d, jours: j,
+        debut: parseDate(o.depuis), depuisTxt: o.depuis || null,
+        accent: o.accent || ACCENTS[out.length % ACCENTS.length],
+        halo: o.halo || HALOS[out.length % HALOS.length]
+      });
+    }
+    out.sort(function (a, b) { return a.jours - b.jours; });
+    return out;
+  }
+
+  function peindre() {
+    if (!dates.length) {
+      elCentre.style.display = "none";
+      elVide.classList.add("on");
+      elIdx.innerHTML = "";
+      return;
+    }
+    elCentre.style.display = "";
+    elVide.classList.remove("on");
+    if (i >= dates.length) i = 0;
+    var e = dates[i];
+
+    document.documentElement.style.setProperty("--accent", e.accent);
+    document.documentElement.style.setProperty("--halo", e.halo);
+    document.documentElement.style.setProperty("--halo2", e.halo);
+
+    elJ.classList.remove("jour-j");
+    if (e.jours === 0) {
+      elNombre.textContent = "";
+      elNombre.classList.add("petit");
+      elNombre.textContent = "c'est aujourd'hui";
+      elNombre.style.fontSize = "62px";
+      elNombre.style.letterSpacing = "-1px";
+      elJ.classList.add("jour-j");
+    } else {
+      elNombre.classList.remove("petit");
+      elNombre.style.fontSize = "";
+      elNombre.style.letterSpacing = "";
+      elNombre.textContent = e.jours;
+    }
+    elNom.textContent = e.nom;
+    elQuand.textContent = fr(e.d);
+
+    var part = 0, txt = "";
+    if (e.debut) {
+      var total = joursEntre(e.debut, e.d);
+      var fait = joursEntre(e.debut, new Date());
+      if (total > 0) part = Math.max(0, Math.min(1, fait / total));
+      txt = part >= 1 ? "dernier jour" : Math.round(part * 100) + " % du chemin";
+    } else {
+      part = 0;                                       // sans date de départ, aucune jauge inventée
+      txt = e.jours === 1 ? "demain" : "";
+    }
+    elRail.style.visibility = e.debut ? "visible" : "hidden";
+    elJauge.style.width = "0%";
+    setTimeout(function () { elJauge.style.width = (part * 100).toFixed(1) + "%"; }, 60);
+    elSous.textContent = txt;
+
+    var pts = "";
+    for (var k = 0; k < dates.length; k++) pts += "<i class=\"" + (k === i ? "on" : "") + "\"></i>";
+    elIdx.innerHTML = pts;
+  }
+
+  function horloge() {
+    var d = new Date();
+    document.getElementById("heure").textContent =
+      d.toTimeString().slice(0, 5) + " · " + d.toLocaleDateString("fr-FR", { day: "numeric", month: "long" });
+  }
+
+  function suivant() {
+    if (dates.length < 2) return;
+    i = (i + 1) % dates.length;
+    peindre();
+    poster({ index: i });
+  }
+
+  function poster(etat) {
+    if (!CLE) return;
+    fetch(BASE + "/a/" + encodeURIComponent(CLE) + "/kv/compte", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(etat)
+    }).catch(function () {});
+  }
+
+  // état persistant : dernière position + liste publiée par le pont
+  function lire() {
+    if (!CLE) { dates = garder(DEFAUT); peindre(); return; }
+    fetch(BASE + "/a/" + encodeURIComponent(CLE) + "/kv/compte", { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : {}; })
+      .then(function (o) {
+        var liste = (o && o.dates && o.dates.length) ? o.dates : DEFAUT;
+        dates = garder(liste);
+        i = Math.min(Math.max(0, (o && o.index) | 0), Math.max(0, dates.length - 1));
+        peindre();
+      })
+      .catch(function () { dates = garder(DEFAUT); peindre(); });
+  }
+
+  document.addEventListener("click", suivant);
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "ArrowRight" || ev.key === "ArrowLeft" || ev.key === " ") suivant();
+  });
+
+  horloge(); setInterval(horloge, 20000);
+  lire();
+  // la date change à minuit : on recalcule sans recharger
+  setInterval(function () {
+    var avant = dates.length ? dates[0].jours : -1;
+    dates = garder(dates.map(function (e) {
+      return { nom: e.nom, quand: e.d.getFullYear() + "-" + ("0" + (e.d.getMonth() + 1)).slice(-2) + "-" + ("0" + e.d.getDate()).slice(-2),
+               depuis: e.depuisTxt || null, accent: e.accent, halo: e.halo };
+    }));
+    if ((dates.length ? dates[0].jours : -1) !== avant) peindre();
+  }, 60000);
+
+  window.__compte = { joursEntre: joursEntre, parseDate: parseDate, garder: garder, etat: function () { return { dates: dates, i: i }; } };
+}());
+</script>
+</body>
+</html>

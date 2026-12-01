@@ -1,0 +1,962 @@
+{
+  "version": 1,
+  "statut": "contrat_design_non_implemente",
+  "unites": {
+    "distances": "m",
+    "angles": "rad",
+    "monde": [
+      "x",
+      "z"
+    ],
+    "verticale": "y"
+  },
+  "faits_brief": {
+    "saint_marc": {
+      "points_contour": 18,
+      "dimensions_m": [
+        97,
+        121
+      ],
+      "centre": [
+        559,
+        -164
+      ],
+      "batiments_moins_35m": 2,
+      "batiments_35_90m": 27,
+      "rayon_camera_m": 58,
+      "hauteur_camera_m": 4.5
+    },
+    "reference": {
+      "fps": 23,
+      "sommets": 22000
+    },
+    "poi": 318,
+    "passages": 488,
+    "commerces": 1409
+  },
+  "lecture_locale": {
+    "tuile": "apps/rouen/tuiles/t_2_0.json",
+    "batiments": 283,
+    "poi_scalaires": 318,
+    "poi_triplets": 106,
+    "cr_scalaires": 273,
+    "cr_triplets": 91,
+    "ep_inconnus": 283,
+    "cl_zero": 283
+  },
+  "entrees": {
+    "batiments": [
+      "b",
+      "h",
+      "m",
+      "bt",
+      "ep",
+      "cl"
+    ],
+    "poi_stride": 3,
+    "poi_champs": [
+      "x",
+      "z",
+      "indexCommerce"
+    ],
+    "passages_cle": "cr",
+    "passages_stride": 3,
+    "passages_champs": [
+      "x",
+      "z",
+      "angle_source"
+    ],
+    "ep_usage": "decennie_batiment_uniquement",
+    "decennie_inconnue": 0,
+    "code_type_semantique": "non_documente_convention_graphique"
+  },
+  "selection_profils": [
+    {
+      "si": "cl == 1",
+      "profil": "colombage"
+    },
+    {
+      "si": "ep >= 1940",
+      "profil": "moderne"
+    },
+    {
+      "si": "bt == 2 et 1850 <= ep <= 1939",
+      "profil": "haussmannien"
+    },
+    {
+      "si": "sinon",
+      "profil": "table_bt"
+    }
+  ],
+  "table_bt": {
+    "1": "traditionnel",
+    "2": "traditionnel",
+    "3": "traditionnel",
+    "4": "traditionnel",
+    "5": "traditionnel",
+    "6": "traditionnel",
+    "7": "traditionnel",
+    "8": "traditionnel",
+    "9": "moderne"
+  },
+  "profil_defaut": "traditionnel",
+  "profils": {
+    "traditionnel": {
+      "rdc_m": 3.4,
+      "etage_m": 3.0,
+      "pas_m": 2.8,
+      "fenetre_m": [
+        1.05,
+        1.5
+      ],
+      "allege_m": 0.9,
+      "garde_corps": false,
+      "irregularite_m": 0
+    },
+    "haussmannien": {
+      "rdc_m": 3.8,
+      "etage_m": 3.3,
+      "pas_m": 2.8,
+      "fenetre_m": [
+        1.2,
+        1.95
+      ],
+      "allege_m": 0.65,
+      "garde_corps": true,
+      "irregularite_m": 0
+    },
+    "colombage": {
+      "rdc_m": 3.2,
+      "etage_m": 2.7,
+      "pas_m": 2.6,
+      "fenetre_m": [
+        0.85,
+        1.15
+      ],
+      "allege_m": 0.85,
+      "garde_corps": false,
+      "irregularite_m": 0.12
+    },
+    "moderne": {
+      "rdc_m": 3.6,
+      "etage_m": 3.1,
+      "pas_m": 3.2,
+      "fenetre_m": [
+        2.05,
+        1.65
+      ],
+      "allege_m": 0.75,
+      "garde_corps": false,
+      "irregularite_m": 0
+    }
+  },
+  "decennies": {
+    "quantification": "10*floor(ep/10), sauf ep=0",
+    "regles": [
+      {
+        "de": 0,
+        "a": 0,
+        "largeur_coef": 1,
+        "hauteur_coef": 1,
+        "note": "inconnue"
+      },
+      {
+        "de": 1,
+        "a": 1849,
+        "largeur_coef": 0.95,
+        "hauteur_coef": 0.95
+      },
+      {
+        "de": 1850,
+        "a": 1939,
+        "largeur_coef": 1,
+        "hauteur_coef": 1
+      },
+      {
+        "de": 1940,
+        "a": 1959,
+        "largeur_coef": 0.95,
+        "hauteur_coef": 0.95
+      },
+      {
+        "de": 1960,
+        "a": 1989,
+        "largeur_coef": 1.05,
+        "hauteur_coef": 0.95
+      },
+      {
+        "de": 1990,
+        "a": 9999,
+        "largeur_coef": 1,
+        "hauteur_coef": 1
+      }
+    ]
+  },
+  "facade": {
+    "marge_m": 0.35,
+    "pas_min_m": 2.4,
+    "pas_max_m": 3.2,
+    "trumeau_min_m": 0.45,
+    "encadrement_m": 0.1,
+    "appui": {
+      "hauteur_m": 0.1,
+      "debord_lateral_m": 0.12
+    },
+    "linteau": {
+      "hauteur_m": 0.14,
+      "debord_lateral_m": 0.1
+    },
+    "mur_sous_plafond_min_m": 0.25,
+    "fenetre_hauteur_min_m": 0.6,
+    "dernier_etage_coef": [
+      0.8,
+      0.7
+    ],
+    "colombage_variation_hauteur": 0.08,
+    "garde_corps": {
+      "hauteur_m": 0.85,
+      "barreau_m": 0.035,
+      "pas_barreaux_m": 0.18
+    },
+    "geometrie_supplementaire_sommets": 0
+  },
+  "portes": {
+    "minimum_par_batiment_valide": 1,
+    "types": {
+      "simple": {
+        "code": 1,
+        "largeur_m": 1,
+        "vantail_hauteur_m": 2.15
+      },
+      "cochere": {
+        "code": 2,
+        "largeur_m": 2.6,
+        "vantail_hauteur_m": 2.55
+      },
+      "commerce_double": {
+        "code": 3,
+        "largeur_m": 1.8,
+        "vantail_hauteur_m": 2.2
+      }
+    },
+    "seuil_hauteur_m": 0.04,
+    "encadrement_m": 0.12,
+    "imposte_hauteur_m": 0.3,
+    "montant_central_m": 0.06,
+    "cochere_longueur_face_min_m": 8,
+    "largeur_reduite_min_m": 0.7,
+    "face_admissible_min_m": 0.9,
+    "batiment_hauteur_min_m": 2,
+    "sans_face_admissible": "erreur_reception_pas_ouverture_mitoyenne"
+  },
+  "commerce": {
+    "tolerance_association_m": 2.5,
+    "largeur_min_m": 2.4,
+    "largeur_max_m": 5.4,
+    "retrait_bord_m": 0.3,
+    "vitrine_y_m": [
+      0.35,
+      2.35
+    ],
+    "montants_m": 0.08,
+    "materiau_recette": 13,
+    "enseigne_y_m": [
+      2.65,
+      3.2
+    ],
+    "enseigne_retrait_sous_rdc_m": 0.15,
+    "max_par_face": 4,
+    "overflow": "conflit_a_resoudre_sans_fausse_marque"
+  },
+  "mitoyen": {
+    "distance_stricte_m": 0.6,
+    "parallelisme_tolerance_deg": 10,
+    "grille_m": 4,
+    "max_intervalles": 4,
+    "hauteur": "toute_la_face_sur_intervalle",
+    "overflow": "fusion_intervalles_les_plus_proches",
+    "inclure_voisins_tuiles": true
+  },
+  "plans_exemples": [
+    {
+      "id": "traditionnel_12m",
+      "L": 12,
+      "H": 12.4,
+      "profil": "traditionnel",
+      "poi": false,
+      "rdc": 3.4,
+      "etages": 3,
+      "hauteur_etage": 3,
+      "travees": 4,
+      "pas": 2.825,
+      "centres_u": [
+        1.7625,
+        4.5875,
+        7.4125,
+        10.2375
+      ],
+      "porte": {
+        "type": "cochere",
+        "centre_u": 6
+      },
+      "derniere_baie_m": [
+        0.84,
+        1.05
+      ]
+    },
+    {
+      "id": "commerce_moderne_10m",
+      "L": 10,
+      "H": 9.8,
+      "profil": "moderne",
+      "poi": true,
+      "rdc": 3.6,
+      "etages": 2,
+      "hauteur_etage": 3.1,
+      "travees": 3,
+      "pas": 3.1,
+      "centres_u": [
+        1.9,
+        5,
+        8.1
+      ],
+      "boutique_intervalle": [
+        2.3,
+        7.7
+      ],
+      "porte": {
+        "type": "commerce_double",
+        "centre_u": 5
+      }
+    },
+    {
+      "id": "colombage_6m",
+      "L": 6,
+      "H": 8.6,
+      "profil": "colombage",
+      "poi": false,
+      "rdc": 3.2,
+      "etages": 2,
+      "hauteur_etage": 2.7,
+      "travees": 2,
+      "pas": 2.65,
+      "centres_u_avant_variation": [
+        1.675,
+        4.325
+      ],
+      "porte": {
+        "type": "simple",
+        "centre_u": 3
+      }
+    },
+    {
+      "id": "mitoyen_12m",
+      "L": 12,
+      "H": 12.4,
+      "intervalles_aveugles": [
+        [
+          0,
+          12
+        ]
+      ],
+      "ouvertures": 0,
+      "porte": "autre_face_exterieure_du_batiment"
+    }
+  ],
+  "passages": {
+    "total_reference": 488,
+    "dedup_distance_m": 0.25,
+    "dedup_angle_deg": 5,
+    "route_distance_max_m": 8,
+    "angle_source_tolerance_deg": 15,
+    "angle_source_semantique": "a_confirmer_contre_tangente_route",
+    "axe_bande": "normale_route",
+    "bandes": 6,
+    "bande_largeur_sur_tangente_m": 0.5,
+    "intervalle_m": 0.5,
+    "premiere_bande_s_m": [
+      -2.75,
+      -2.25
+    ],
+    "retrait_trottoir_m": 0.25,
+    "max_par_lot": 4,
+    "geometrie": "shader_routes_existantes",
+    "ambigu": "diagnostic_sans_invention"
+  },
+  "gpu": {
+    "webgl": 1,
+    "bibliotheque_ajoutee": false,
+    "stride_octets": 64,
+    "mur_aDetail": [
+      "u",
+      "v",
+      "faceSlot",
+      "1"
+    ],
+    "parametres_texture": {
+      "format": "RGBA8",
+      "taille": [
+        32,
+        1024
+      ],
+      "filtre": "NEAREST",
+      "wrap": "CLAMP_TO_EDGE",
+      "mipmaps": false,
+      "distance_pas_m": 0.01,
+      "encodage": "uint16_little_endian",
+      "max_faceSlot": 1023,
+      "layout_valeurs": [
+        "L",
+        "H",
+        "R",
+        "E",
+        "N",
+        "profil",
+        "materiau",
+        "graine",
+        "porte_centre",
+        "porte_largeur",
+        "porte_hauteur",
+        "porte_type",
+        "4*(aveugle_debut,aveugle_fin)",
+        "4*(boutique_debut,boutique_fin,atlasSlot,actif)"
+      ],
+      "graine_plage": [
+        0,
+        65535
+      ]
+    }
+  },
+  "atlas": {
+    "taille_px": [
+      2048,
+      2048
+    ],
+    "case_px": [
+      256,
+      64
+    ],
+    "capacite": 256,
+    "marge_px": 4,
+    "marques_reservees": 10,
+    "filtre": "LINEAR",
+    "wrap": "CLAMP_TO_EDGE",
+    "mipmaps": false,
+    "police": "bold sans-serif locale",
+    "taille_texte_px": [
+      10,
+      30
+    ],
+    "overflow": "pagination_noms_actifs_transition_atomique",
+    "network_runtime": false
+  },
+  "logos_json_contrat": {
+    "fichier_futur": "logos.json",
+    "creation_dans_cette_mission": false,
+    "integration": "incorporer_au_build_puis_canvas_local",
+    "commandes": [
+      "M",
+      "L",
+      "C",
+      "Q",
+      "Z"
+    ],
+    "couche_champs": [
+      "fill",
+      "stroke",
+      "lineWidth",
+      "commands"
+    ],
+    "source_requise": [
+      "source_commons",
+      "auteur",
+      "licence",
+      "attribution"
+    ],
+    "si_source_non_verifiee": "texte_repli",
+    "images_externes": false
+  },
+  "gabarits_logos": [
+    {
+      "marque": "LCL",
+      "match_exact": [
+        "LCL"
+      ],
+      "texte_repli": "LCL",
+      "fond_rgb01": [
+        0.039,
+        0.184,
+        0.42
+      ],
+      "texte_couleur": "#FFFFFF",
+      "viewBox": [
+        0,
+        0,
+        256,
+        64
+      ],
+      "zone_logo": [
+        8,
+        8,
+        48,
+        48
+      ],
+      "zone_nom": [
+        64,
+        8,
+        184,
+        48
+      ],
+      "zone_repli": [
+        8,
+        8,
+        240,
+        48
+      ],
+      "paths": [],
+      "source_commons": null,
+      "auteur": null,
+      "licence": null,
+      "attribution": null,
+      "statut": "repli_texte_source_non_verifiee"
+    },
+    {
+      "marque": "Caisse d'Épargne",
+      "match_exact": [
+        "Caisse d'Épargne"
+      ],
+      "texte_repli": "CAISSE D'ÉPARGNE",
+      "fond_rgb01": [
+        0.886,
+        0.0,
+        0.102
+      ],
+      "texte_couleur": "#FFFFFF",
+      "viewBox": [
+        0,
+        0,
+        256,
+        64
+      ],
+      "zone_logo": [
+        8,
+        8,
+        48,
+        48
+      ],
+      "zone_nom": [
+        64,
+        8,
+        184,
+        48
+      ],
+      "zone_repli": [
+        8,
+        8,
+        240,
+        48
+      ],
+      "paths": [],
+      "source_commons": null,
+      "auteur": null,
+      "licence": null,
+      "attribution": null,
+      "statut": "repli_texte_source_non_verifiee"
+    },
+    {
+      "marque": "Crédit Agricole",
+      "match_exact": [
+        "Crédit Agricole"
+      ],
+      "texte_repli": "CRÉDIT AGRICOLE",
+      "fond_rgb01": [
+        0.039,
+        0.478,
+        0.239
+      ],
+      "texte_couleur": "#FFFFFF",
+      "viewBox": [
+        0,
+        0,
+        256,
+        64
+      ],
+      "zone_logo": [
+        8,
+        8,
+        48,
+        48
+      ],
+      "zone_nom": [
+        64,
+        8,
+        184,
+        48
+      ],
+      "zone_repli": [
+        8,
+        8,
+        240,
+        48
+      ],
+      "paths": [],
+      "source_commons": null,
+      "auteur": null,
+      "licence": null,
+      "attribution": null,
+      "statut": "repli_texte_source_non_verifiee"
+    },
+    {
+      "marque": "La Poste",
+      "match_exact": [
+        "La Poste"
+      ],
+      "texte_repli": "LA POSTE",
+      "fond_rgb01": [
+        1.0,
+        0.804,
+        0.0
+      ],
+      "texte_couleur": "#141414",
+      "viewBox": [
+        0,
+        0,
+        256,
+        64
+      ],
+      "zone_logo": [
+        8,
+        8,
+        48,
+        48
+      ],
+      "zone_nom": [
+        64,
+        8,
+        184,
+        48
+      ],
+      "zone_repli": [
+        8,
+        8,
+        240,
+        48
+      ],
+      "paths": [],
+      "source_commons": null,
+      "auteur": null,
+      "licence": null,
+      "attribution": null,
+      "statut": "repli_texte_source_non_verifiee"
+    },
+    {
+      "marque": "Paul",
+      "match_exact": [
+        "Paul"
+      ],
+      "texte_repli": "PAUL",
+      "fond_rgb01": [
+        0.541,
+        0.11,
+        0.169
+      ],
+      "texte_couleur": "#FFFFFF",
+      "viewBox": [
+        0,
+        0,
+        256,
+        64
+      ],
+      "zone_logo": [
+        8,
+        8,
+        48,
+        48
+      ],
+      "zone_nom": [
+        64,
+        8,
+        184,
+        48
+      ],
+      "zone_repli": [
+        8,
+        8,
+        240,
+        48
+      ],
+      "paths": [],
+      "source_commons": null,
+      "auteur": null,
+      "licence": null,
+      "attribution": null,
+      "statut": "repli_texte_source_non_verifiee"
+    },
+    {
+      "marque": "Subway",
+      "match_exact": [
+        "Subway"
+      ],
+      "texte_repli": "SUBWAY",
+      "fond_rgb01": [
+        0.039,
+        0.541,
+        0.235
+      ],
+      "texte_couleur": "#FFFFFF",
+      "viewBox": [
+        0,
+        0,
+        256,
+        64
+      ],
+      "zone_logo": [
+        8,
+        8,
+        48,
+        48
+      ],
+      "zone_nom": [
+        64,
+        8,
+        184,
+        48
+      ],
+      "zone_repli": [
+        8,
+        8,
+        240,
+        48
+      ],
+      "paths": [],
+      "source_commons": null,
+      "auteur": null,
+      "licence": null,
+      "attribution": null,
+      "statut": "repli_texte_source_non_verifiee"
+    },
+    {
+      "marque": "Carrefour City",
+      "match_exact": [
+        "Carrefour City"
+      ],
+      "texte_repli": "CARREFOUR CITY",
+      "fond_rgb01": [
+        0.039,
+        0.239,
+        0.561
+      ],
+      "texte_couleur": "#FFFFFF",
+      "viewBox": [
+        0,
+        0,
+        256,
+        64
+      ],
+      "zone_logo": [
+        8,
+        8,
+        48,
+        48
+      ],
+      "zone_nom": [
+        64,
+        8,
+        184,
+        48
+      ],
+      "zone_repli": [
+        8,
+        8,
+        240,
+        48
+      ],
+      "paths": [],
+      "source_commons": null,
+      "auteur": null,
+      "licence": null,
+      "attribution": null,
+      "statut": "repli_texte_source_non_verifiee"
+    },
+    {
+      "marque": "CIC",
+      "match_exact": [
+        "CIC"
+      ],
+      "texte_repli": "CIC",
+      "fond_rgb01": [
+        0.039,
+        0.306,
+        0.635
+      ],
+      "texte_couleur": "#FFFFFF",
+      "viewBox": [
+        0,
+        0,
+        256,
+        64
+      ],
+      "zone_logo": [
+        8,
+        8,
+        48,
+        48
+      ],
+      "zone_nom": [
+        64,
+        8,
+        184,
+        48
+      ],
+      "zone_repli": [
+        8,
+        8,
+        240,
+        48
+      ],
+      "paths": [],
+      "source_commons": null,
+      "auteur": null,
+      "licence": null,
+      "attribution": null,
+      "statut": "repli_texte_source_non_verifiee"
+    },
+    {
+      "marque": "BRED",
+      "match_exact": [
+        "BRED"
+      ],
+      "texte_repli": "BRED",
+      "fond_rgb01": [
+        0.039,
+        0.306,
+        0.635
+      ],
+      "texte_couleur": "#FFFFFF",
+      "viewBox": [
+        0,
+        0,
+        256,
+        64
+      ],
+      "zone_logo": [
+        8,
+        8,
+        48,
+        48
+      ],
+      "zone_nom": [
+        64,
+        8,
+        184,
+        48
+      ],
+      "zone_repli": [
+        8,
+        8,
+        240,
+        48
+      ],
+      "paths": [],
+      "source_commons": null,
+      "auteur": null,
+      "licence": null,
+      "attribution": null,
+      "statut": "repli_texte_source_non_verifiee"
+    },
+    {
+      "marque": "Société Générale",
+      "match_exact": [
+        "Société Générale"
+      ],
+      "texte_repli": "SOCIÉTÉ GÉNÉRALE",
+      "fond_rgb01": [
+        0.886,
+        0.0,
+        0.102
+      ],
+      "texte_couleur": "#FFFFFF",
+      "viewBox": [
+        0,
+        0,
+        256,
+        64
+      ],
+      "zone_logo": [
+        8,
+        8,
+        48,
+        48
+      ],
+      "zone_nom": [
+        64,
+        8,
+        184,
+        48
+      ],
+      "zone_repli": [
+        8,
+        8,
+        240,
+        48
+      ],
+      "paths": [],
+      "source_commons": null,
+      "auteur": null,
+      "licence": null,
+      "attribution": null,
+      "statut": "repli_texte_source_non_verifiee"
+    }
+  ],
+  "lod": {
+    "vrais_murs_camera_m": 90,
+    "zone_protegee_saint_marc_m": 100,
+    "details_fins_fondu_m": [
+      30,
+      80
+    ],
+    "paves_joints_fondu_m": [
+      14,
+      48
+    ],
+    "imposteurs": "silhouette_sans_grille",
+    "proche_et_lointain_simultanes": false
+  },
+  "budget": {
+    "sommets_max": 15000,
+    "perimetre": "ville_totale_residente_et_soumise",
+    "enveloppes": {
+      "batiments_toits_monuments": 8500,
+      "sol_routes_places": 3500,
+      "vegetation": 1200,
+      "mobilier_voitures": 800,
+      "ombres": 500,
+      "reserve": 500
+    },
+    "fps_moyenne_strictement_superieure": 25,
+    "frame_p95_max_ms": 40
+  },
+  "validation": {
+    "appareil_requis": true,
+    "chauffe_s": 10,
+    "tours": 3,
+    "duree_tour_s": 60,
+    "captures_angles_deg": [
+      0,
+      90,
+      180,
+      270
+    ],
+    "mesure_apres_implementation": false
+  },
+  "incertitudes": [
+    "semantique_angle_cr",
+    "nomenclature_bt",
+    "associations_POI_ambigues",
+    "contours_invalides",
+    "voisins_tuiles",
+    "sources_et_licences_logos",
+    "couleurs_officielles",
+    "performance_appareil"
+  ]
+}

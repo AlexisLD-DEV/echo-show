@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Carte</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #06080d;
+               font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  iframe { border: 0; width: 100%; height: 100%; display: block; background: #0a0713; }
+
+  #barre { position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%);
+           display: flex; gap: 8px; padding: 6px 8px; border-radius: 999px;
+           background: rgba(10,14,22,.72); backdrop-filter: blur(6px);
+           transition: opacity .35s ease; z-index: 10; }
+  #barre.cache { opacity: 0; pointer-events: none; }
+  #barre button { appearance: none; border: 1px solid rgba(255,255,255,.16);
+                  background: rgba(255,255,255,.06); color: #e8edf6;
+                  font: 600 13px/1 system-ui, sans-serif; padding: 9px 14px;
+                  border-radius: 999px; cursor: pointer; }
+  #barre button:active { background: rgba(255,255,255,.18); }
+
+  #voile { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column;
+           align-items: center; justify-content: center; gap: 14px; text-align: center;
+           background: radial-gradient(120% 120% at 50% 0%, #16243a 0%, #070a10 70%);
+           color: #cfe0f5; padding: 24px; transition: opacity .3s ease; }
+  #voile.cache { opacity: 0; pointer-events: none; }
+  #voile p { margin: 0; font-size: 14px; color: #9db2cc; max-width: 560px; line-height: 1.5; }
+  .pat { width: 26px; height: 26px; border-radius: 50%; border: 3px solid rgba(255,255,255,.18);
+         border-top-color: #2f81f7; animation: tour .8s linear infinite; }
+  @keyframes tour { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<iframe id="vue" allow="fullscreen; autoplay"></iframe>
+
+<div id="barre" class="cache">
+  <button id="btn-recharger">⟳ Recharger</button>
+</div>
+
+<div id="voile">
+  <div class="pat"></div>
+  <p>La session est tenue par le pont : une fois connecté, elle survit aux rechargements du kiosque.</p>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var CLE = new URLSearchParams(location.search).get("k") || "";
+  var BASE = location.pathname.replace(/\/apps\/.*$/, "").replace(/\/$/, "");
+  // Le pont relaie le site et garde la session côté serveur : la page est servie
+  // depuis notre propre origine, donc plus de cookie tiers ni de session perdue
+  // au rechargement du kiosque. Voir proxy_web() dans bridge.py.
+  var PREFIXE = BASE + "/a/" + CLE + "/web";
+
+  var vue = document.getElementById("vue");
+  var voile = document.getElementById("voile");
+  var barre = document.getElementById("barre");
+
+  function montrerBarre() {
+    barre.classList.remove("cache");
+    clearTimeout(montrerBarre.t);
+    montrerBarre.t = setTimeout(function () { barre.classList.add("cache"); }, 4500);
+  }
+
+  function charger(url) {
+    voile.classList.remove("cache");
+    vue.src = url;
+  }
+
+  vue.addEventListener("load", function () {
+    voile.classList.add("cache");
+    montrerBarre();
+  });
+
+  document.getElementById("btn-recharger").addEventListener("click", function () {
+    montrerBarre();
+    charger(PREFIXE + "/tv?t=" + Date.now());
+  });
+  document.addEventListener("pointerdown", montrerBarre, true);
+
+  charger(PREFIXE + "/tv");
+
+  // filet : si l'iframe ne déclenche jamais load (réseau lent), on retire le voile
+  setTimeout(function () { voile.classList.add("cache"); }, 8000);
+}());
+</script>
+</body>
+</html>

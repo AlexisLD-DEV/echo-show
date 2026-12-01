@@ -1,0 +1,9 @@
+{
+  "nom": "Pokémon",
+  "ico": "🎮",
+  "desc": "Rouge Feu sur l'Echo (émulateur GBA en WebAssembly)",
+  "ordre": 20,
+  "fichier": "index.html",
+  "cat": "plaisir",
+  "dossier": "Jeux"
+}

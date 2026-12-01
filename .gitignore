@@ -1,0 +1,42 @@
+# Secrets et configuration locale — jamais versionnés
+.env
+.env.*
+!.env.example
+
+# État réel de l'appareil : contient des données personnelles
+kv/
+media/
+
+# Binaires lourds et données dérivées
+*.apk
+*.mp4
+*.zip
+roms/
+apps/pokemon/rom.gba
+rouen/*.pbf
+rouen/tuiles/
+apps/rouen/tuiles/
+
+# Journaux et artefacts d'exécution
+*.log
+__pycache__/
+*.py[cod]
+.dernier-port
+bridge.py.avant-*
+*.avant-*
+
+# Fichiers de publication générés par deploie-app.sh / publier-app.sh
+apps/*/app-[0-9]*.html
+
+# Infrastructure
+wg/
+*.pem
+*.key
+*.crt
+
+# Éditeurs et systèmes
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

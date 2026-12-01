@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=960, initial-scale=1">
+<title>Vitrail</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; background: #05070b;
+    touch-action: none; cursor: pointer;
+  }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  #aide {
+    position: fixed; left: 50%; bottom: 62px; transform: translateX(-50%);
+    font: 500 12px "Helvetica Neue", system-ui, sans-serif; letter-spacing: 2.4px;
+    text-transform: uppercase; color: rgba(226,235,247,.62);
+    padding: 7px 16px; border-radius: 999px; background: rgba(6,10,16,.5);
+    border: 1px solid rgba(255,255,255,.06);
+    opacity: 0; transition: opacity .9s ease; white-space: nowrap;
+  }
+  #aide.vu { opacity: 1; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="aide">tap : couleurs &nbsp;·&nbsp; appui long : nouvelle figure</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var CLE  = new URLSearchParams(location.search).get("k") || "";
+  var BASE = location.pathname.replace(/\/apps\/.*$/, "").replace(/\/$/, "");
+
+  var c = document.getElementById("c");
+  var ctx = c.getContext("2d");
+  var off = document.createElement("canvas");     // rosace dessinée une fois, puis tournée
+  var octx = off.getContext("2d");
+  var TAILLE = 512;                               // buffer carré, la rosace tient dedans
+  off.width = off.height = TAILLE;
+
+  var PALETTES = [
+    { nom: "Nuit de verre",  fond: "#060b14", a: ["#8fd6ff", "#4a86e8", "#b79cff", "#dff0ff"] },
+    { nom: "Braise",         fond: "#0d0705", a: ["#ffc07a", "#f06a35", "#c22a3a", "#ffe0b0"] },
+    { nom: "Prairie",        fond: "#050d0a", a: ["#a6f0c0", "#39b98a", "#d9f5a6", "#eafff2"] },
+    { nom: "Aurore",         fond: "#0a0714", a: ["#ffa8b6", "#ffd39b", "#cd7dff", "#ffe9f2"] },
+    { nom: "Givre",          fond: "#070c12", a: ["#dff2ff", "#8fc7e8", "#b9d8ff", "#ffffff"] },
+    { nom: "Émeraude",       fond: "#040d0c", a: ["#5fe3d0", "#1b8f8a", "#c8ffe6", "#7ad0ff"] }
+  ];
+
+  var etat = { palette: 0, seed: 20261129 };
+  var rot = 0, dernier = 0, phase = 0;
+
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = a + 0x6D2B79F5 | 0;
+      var t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function rgba(hex, a) {
+    var n = parseInt(hex.slice(1), 16);
+    return "rgba(" + (n >> 16 & 255) + "," + (n >> 8 & 255) + "," + (n & 255) + "," + a + ")";
+  }
+
+  function ajuster() {
+    var dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    c.width = Math.round(window.innerWidth * dpr);
+    c.height = Math.round(window.innerHeight * dpr);
+    c.__dpr = dpr;
+  }
+
+  // ---- construction de la rosace (appelée seulement quand quelque chose change) ----
+  function reconstruire() {
+    var pal = PALETTES[etat.palette % PALETTES.length];
+    var rnd = mulberry32(etat.seed);
+    var cx = TAILLE / 2, cy = TAILLE / 2;
+    var R = TAILLE * 0.47;
+    var n = 5 + Math.floor(rnd() * 7);                 // 5 à 11 secteurs → 10 à 22 bras
+    var half = Math.PI / n;
+    var epaisseur = 0.8 + rnd() * 1.4;
+
+    octx.setTransform(1, 0, 0, 1, 0, 0);
+    octx.clearRect(0, 0, TAILLE, TAILLE);
+
+    function p(r, a) { return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; }
+
+    // un seul bras décrit en coordonnées locales (angle 0 → +x), recopié en miroir
+    function bras(ang, miroir) {
+      octx.save();
+      octx.translate(cx, cy);
+      octx.rotate(ang);
+      if (miroir) octx.scale(1, -1);
+      octx.translate(-cx, -cy);
+
+      // 1. voile de verre
+      octx.beginPath();
+      octx.moveTo(cx, cy);
+      var a0 = p(R * (0.86 + rnd() * 0.12), half * 0.96);
+      var a1 = p(R * (0.55 + rnd() * 0.2), half * 0.28);
+      octx.quadraticCurveTo(a0[0], a0[1], a1[0], a1[1]);
+      octx.quadraticCurveTo(cx + R * 0.2, cy + R * 0.05, cx, cy);
+      octx.fillStyle = rgba(pal.a[1 + (rnd() * 3 | 0) % 3], 0.10 + rnd() * 0.09);
+      octx.fill();
+
+      // 2. rubans courbes, du centre vers le bord
+      var rubans = 2 + (rnd() * 3 | 0);
+      for (var k = 0; k < rubans; k++) {
+        var r0 = R * (0.10 + rnd() * 0.22);
+        var r1 = R * (0.55 + rnd() * 0.40);
+        var b0 = half * (0.10 + rnd() * 0.55);
+        var b1 = half * (0.45 + rnd() * 0.52);
+        var q0 = p(r0, b0), q1 = p(r0 * 0.72, b1), q2 = p(r1, b1 * 0.86), q3 = p(r1 * 0.94, b0 * 0.5);
+        octx.beginPath();
+        octx.moveTo(q0[0], q0[1]);
+        octx.quadraticCurveTo(q1[0], q1[1], q2[0], q2[1]);
+        octx.quadraticCurveTo(q3[0], q3[1], q0[0], q0[1]);
+        var col = pal.a[(rnd() * pal.a.length) | 0];
+        octx.fillStyle = rgba(col, 0.15 + rnd() * 0.15);
+        octx.fill();
+        octx.lineWidth = epaisseur * (0.6 + rnd() * 0.9);
+        octx.strokeStyle = rgba(col, 0.30 + rnd() * 0.26);
+        octx.stroke();
+      }
+
+      // 3. grands arcs de bord, qui font la « fenêtre »
+      var arcs = 2 + (rnd() * 2 | 0);
+      for (var m = 0; m < arcs; m++) {
+        var r = R * (0.60 + m * 0.13 + rnd() * 0.05);
+        octx.beginPath();
+        octx.arc(cx, cy, r, -0.04, half * (0.75 + rnd() * 0.25));
+        octx.lineWidth = epaisseur * (1.1 + rnd());
+        octx.strokeStyle = rgba(pal.a[(rnd() * pal.a.length) | 0], 0.22 + rnd() * 0.24);
+        octx.stroke();
+      }
+
+      // 4. perles de verre (halo translucide + cœur net, pas d'ombre portée)
+      var perles = 5 + (rnd() * 6 | 0);
+      for (var b = 0; b < perles; b++) {
+        var rp = R * (0.08 + rnd() * 0.84);
+        var ap = half * (0.05 + rnd() * 0.9);
+        var pt = p(rp, ap);
+        var rad = 2 + rnd() * 5.5;
+        octx.beginPath();
+        octx.arc(pt[0], pt[1], rad * 2.6, 0, 6.2832);
+        octx.fillStyle = rgba(pal.a[(rnd() * pal.a.length) | 0], 0.10);
+        octx.fill();
+        octx.beginPath();
+        octx.arc(pt[0], pt[1], rad, 0, 6.2832);
+        octx.fillStyle = rgba(pal.a[(rnd() * 3) | 0], 0.85);
+        octx.fill();
+      }
+
+      // 5. pointe de pétale, posée sur le bord
+      var tip = p(R * (0.90 + rnd() * 0.07), half * (0.3 + rnd() * 0.35));
+      octx.beginPath();
+      octx.ellipse(tip[0], tip[1], 12 + rnd() * 9, 4 + rnd() * 4, Math.atan2(tip[1] - cy, tip[0] - cx), 0, 6.2832);
+      octx.fillStyle = rgba(pal.a[(rnd() * pal.a.length) | 0], 0.14);
+      octx.fill();
+      octx.lineWidth = epaisseur;
+      octx.strokeStyle = rgba(pal.a[(rnd() * pal.a.length) | 0], 0.42);
+      octx.stroke();
+
+      octx.restore();
+    }
+
+    for (var s = 0; s < n; s++) {
+      bras(s * 2 * half, false);
+      bras(s * 2 * half, true);
+    }
+
+    // 6. moyeu central
+    octx.beginPath();
+    octx.arc(cx, cy, R * 0.055, 0, 6.2832);
+    octx.fillStyle = rgba(pal.a[3] || pal.a[0], 0.55);
+    octx.fill();
+    octx.beginPath();
+    octx.arc(cx, cy, R * 0.10, 0, 6.2832);
+    octx.lineWidth = epaisseur * 1.4;
+    octx.strokeStyle = rgba(pal.a[0], 0.35);
+    octx.stroke();
+
+    document.body.style.background = pal.fond;
+    etat.n = n * 2;
+  }
+
+  // ---- rendu : une image tournée, plus une copie intérieure à contre-sens ----
+  function dessine(t) {
+    var pal = PALETTES[etat.palette % PALETTES.length];
+    var W = c.width, H = c.height, dpr = c.__dpr || 1;
+    var cx = W / 2, cy = H / 2;
+    var cote = Math.min(H * 0.94, W * 0.94);
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = "source-over";
+    ctx.fillStyle = pal.fond;
+    ctx.fillRect(0, 0, W, H);
+
+    var halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, cote * 0.72);
+    halo.addColorStop(0, rgba(pal.a[1], 0.20));
+    halo.addColorStop(0.55, rgba(pal.a[2] || pal.a[1], 0.06));
+    halo.addColorStop(1, rgba(pal.fond, 0));
+    ctx.fillStyle = halo;
+    ctx.fillRect(0, 0, W, H);
+
+    var souffle = 1 + Math.sin(t * 0.00042) * 0.018;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(rot);
+    ctx.scale(souffle, souffle);
+    ctx.globalAlpha = 1;
+    ctx.drawImage(off, -cote / 2, -cote / 2, cote, cote);
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-rot * 1.7 + 0.6);
+    ctx.scale(souffle * 0.55, souffle * 0.55);
+    ctx.globalAlpha = 0.30;
+    ctx.globalCompositeOperation = "lighter";
+    ctx.drawImage(off, -cote / 2, -cote / 2, cote, cote);
+    ctx.restore();
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
+  }
+
+  function boucle(ts) {
+    if (!dernier) dernier = ts;
+    var dt = Math.min(80, ts - dernier); dernier = ts;
+    rot += dt * 0.00009;
+    dessine(ts + phase);
+    requestAnimationFrame(boucle);
+  }
+
+  // ---- état persistant ----
+  function poster() {
+    if (!CLE) return;
+    fetch(BASE + "/a/" + encodeURIComponent(CLE) + "/kv/vitrail", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(etat)
+    }).catch(function () {});
+  }
+  function lire() {
+    if (!CLE) { reconstruire(); return; }
+    fetch(BASE + "/a/" + encodeURIComponent(CLE) + "/kv/vitrail", { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : {}; })
+      .then(function (o) {
+        if (o && typeof o.palette === "number") etat.palette = o.palette;
+        if (o && typeof o.seed === "number") etat.seed = o.seed;
+        reconstruire();
+      })
+      .catch(function () { reconstruire(); });
+  }
+
+  // ---- gestes : tap = couleurs, appui long = nouvelle figure ----
+  var t0 = 0, x0 = 0, y0 = 0, minuteur = null, long = false;
+  function debutGeste(ev) {
+    var p = ev.touches ? ev.touches[0] : ev;
+    t0 = Date.now(); x0 = p.clientX; y0 = p.clientY; long = false;
+    clearTimeout(minuteur);
+    minuteur = setTimeout(function () {
+      long = true;
+      etat.seed = (Math.random() * 1e9) | 0;
+      etat.palette = (etat.palette + 1) % PALETTES.length;
+      reconstruire(); poster(); clignote("nouvelle figure");
+    }, 620);
+  }
+  function finGeste(ev) {
+    clearTimeout(minuteur);
+    if (long) return;
+    var p = (ev.changedTouches && ev.changedTouches[0]) || ev;
+    if (Math.abs(p.clientX - x0) > 24 || Math.abs(p.clientY - y0) > 24) return;
+    if (Date.now() - t0 > 620) return;
+    etat.palette = (etat.palette + 1) % PALETTES.length;
+    reconstruire(); poster(); clignote(PALETTES[etat.palette].nom);
+  }
+  c.addEventListener("touchstart", debutGeste, { passive: true });
+  c.addEventListener("touchend", finGeste, { passive: true });
+  c.addEventListener("touchcancel", finGeste, { passive: true });
+  c.addEventListener("mousedown", debutGeste);
+  c.addEventListener("mouseup", finGeste);
+
+  var aide = document.getElementById("aide"), aideT = null;
+  function clignote(txt) {
+    aide.textContent = txt;
+    aide.classList.add("vu");
+    clearTimeout(aideT);
+    aideT = setTimeout(function () { aide.classList.remove("vu"); }, 1400);
+  }
+
+  function redimensionner() { ajuster(); }
+
+  window.addEventListener("resize", redimensionner);
+  ajuster();
+  reconstruire();
+  lire();
+  requestAnimationFrame(function (ts) { phase = ts; boucle(ts); });
+
+  // accroche pour les tests hors appareil (appel direct du moteur)
+  window.__vitrail = {
+    dessine: function (t) { dessine(t || 0); },
+    reconstruire: reconstruire,
+    etat: function () { return { palette: etat.palette, seed: etat.seed, bras: etat.n, off: off.width }; }
+  };
+}());
+</script>
+</body>
+</html>

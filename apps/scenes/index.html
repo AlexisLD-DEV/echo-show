@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Scènes</title>
+<style>
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#080b10; color:#e8eef7;
+              font-family:"Roboto","Segoe UI",sans-serif; user-select:none; }
+  header { display:flex; align-items:baseline; justify-content:space-between; padding:10px 20px 4px; }
+  header h1 { margin:0; font-size:15px; letter-spacing:2px; font-weight:700; }
+  header .etat { font-size:12px; color:#8b949e; }
+  #grille { display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; padding:6px 18px 8px;
+            height:calc(100% - 132px); align-content:start; overflow:hidden; }
+  .s { position:relative; background:#141a24; border:1px solid #243040; border-radius:16px;
+       height:104px; padding:10px 12px; display:flex; flex-direction:column;
+       justify-content:space-between; cursor:pointer; transition:transform .08s, border-color .15s; }
+  .s:active { transform:scale(.96); border-color:#2f81f7; }
+  .s.attente { border-color:#8a6d2f; }
+  .s.fait { border-color:#2f7d4f; background:#10231a; }
+  .s.erreur { border-color:#7d2f2f; background:#231012; }
+  .s .n { font-size:14px; font-weight:600; padding-right:56px; }
+  .s .d { font-size:10.5px; color:#7f8ca1; line-height:1.4; }
+  .s .r { font-size:10px; color:#7ecf9d; height:13px; }
+  .s .outils { position:absolute; top:6px; right:6px; display:flex; gap:4px; }
+  .s .outils div { width:24px; height:24px; border:1px solid #2b3849; border-radius:8px;
+                   display:flex; align-items:center; justify-content:center; font-size:12px;
+                   color:#8b9ab5; background:#0e141d; }
+  .s .outils .sup { color:#c4737f; }
+  .s .outils .sup.confirme { background:#3a1620; color:#ffb3bd; border-color:#7d2f2f; }
+  .vide { grid-column:1 / -1; color:#5d6b7d; font-size:12.5px; padding:18px 4px; line-height:1.7; }
+  #pied { position:absolute; left:0; right:66px; bottom:10px; display:flex; gap:10px; padding:0 18px; }
+  .b { flex:1; background:#141a24; border:1px solid #243040; border-radius:14px; height:48px;
+       display:flex; align-items:center; justify-content:center; font-size:12.5px; color:#cfd8e3; }
+  .b:active { border-color:#2f81f7; }
+  #voile { position:fixed; inset:0; background:rgba(4,6,10,.95); display:flex;
+           flex-direction:column; align-items:center; justify-content:center; gap:16px; z-index:8; }
+  #voile[hidden] { display:none; }
+  #voile .t { font-size:13px; color:#8b949e; }
+  #noms { display:flex; gap:10px; flex-wrap:wrap; justify-content:center; max-width:840px; }
+  #noms .n2 { padding:14px 22px; border:1px solid #243040; border-radius:16px; background:#141a24;
+              font-size:14px; color:#e8eef7; text-align:center; }
+  #noms .n2:active { border-color:#2f81f7; }
+  #noms .n2 .maj { display:block; font-size:9.5px; color:#c9a253; margin-top:4px; letter-spacing:.5px; }
+  #lis { position:fixed; inset:0; background:rgba(4,6,10,.97); padding:22px 26px; z-index:9;
+         overflow:hidden; }
+  #lis[hidden] { display:none; }
+  #lis h2 { margin:0 0 10px; font-size:13px; letter-spacing:1.4px; color:#8b949e; font-weight:600; }
+  #lis .f { display:flex; justify-content:space-between; gap:14px; padding:5px 0;
+            border-bottom:1px solid #17202c; font-size:12px; }
+  #lis .f span:last-child { color:#6f7d90; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  #lis .fermer { position:absolute; top:12px; right:16px; font-size:22px; color:#cfd8e3; }
+</style>
+</head>
+<body>
+<header><h1>SCÈNES</h1><div class="etat" id="etat">—</div></header>
+<div id="grille"></div>
+<div id="pied">
+  <div class="b" id="btn-sauver">＋ Enregistrer la disposition</div>
+  <div class="b" id="btn-lister">Fenêtres ouvertes</div>
+</div>
+
+<div id="voile" hidden>
+  <div class="t" id="v-titre">Enregistrer la disposition actuelle sous le nom :</div>
+  <div id="noms"></div>
+</div>
+
+<div id="lis" hidden>
+  <div class="fermer">✕</div>
+  <h2 id="l-titre">FENÊTRES OUVERTES</h2>
+  <div id="l-corps"></div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var CLE = new URLSearchParams(location.search).get("k") || "";
+  var BASE = location.pathname.replace(/\/apps\/.*$/, "").replace(/\/$/, "");
+  var A = BASE + "/a/" + encodeURIComponent(CLE);
+
+  var grille = document.getElementById("grille");
+  var etat = document.getElementById("etat");
+  var voile = document.getElementById("voile");
+  var vTitre = document.getElementById("v-titre");
+  var noms = document.getElementById("noms");
+  var lis = document.getElementById("lis");
+  var PROPOSES = ["Travail", "Formation", "Musique", "Perso", "Veille", "Jeu"];
+  var scenes = {};
+
+  function poster(nom, objet) {
+    return fetch(A + "/kv/" + nom, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(objet)
+    });
+  }
+
+  // ecrit la liste complete (suppression, renommage : faits cote page puis renvoyes)
+  function ecrire(nouvelles) {
+    return poster("scenes", nouvelles).then(function () {
+      scenes = nouvelles;
+      dessiner();
+    });
+  }
+
+  function ordre(cmd, arg, surAck) {
+    var id = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    var o = { id: id, cmd: cmd, ts: Math.round(Date.now() / 1000) };
+    if (arg) { o.arg = arg; }
+    poster("pccmd", o).then(function () {
+      var n = 0;
+      var chk = setInterval(function () {
+        n++;
+        fetch(A + "/kv/pcack", { cache: "no-store" })
+          .then(function (r) { return r.json(); })
+          .then(function (a) { if (a && a.id === id) { clearInterval(chk); surAck(a); } })
+          .catch(function () {});
+        if (n > 14) { clearInterval(chk); surAck({ ok: false, out: "pas de réponse du PC" }); }
+      }, 1000);
+    }).catch(function () { surAck({ ok: false, out: "réseau" }); });
+  }
+
+  function jour(ts) {
+    if (!ts) { return ""; }
+    var d = new Date(ts * 1000);
+    return ("0" + d.getDate()).slice(-2) + "/" + ("0" + (d.getMonth() + 1)).slice(-2) +
+           " " + ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+  }
+
+  function ouvrirNoms(titre, liste, surChoix, exclure) {
+    vTitre.textContent = titre;
+    noms.innerHTML = "";
+    var vus = {};
+    liste.forEach(function (p) {
+      if (vus[p] || p === exclure) { return; }
+      vus[p] = 1;
+      var b = document.createElement("div");
+      b.className = "n2";
+      b.textContent = p;
+      if (scenes[p]) {
+        var m = document.createElement("span");
+        m.className = "maj";
+        m.textContent = "↻ mettre à jour";
+        b.appendChild(m);
+      }
+      b.addEventListener("click", function (ev) { ev.stopPropagation(); surChoix(p); });
+      noms.appendChild(b);
+    });
+    voile.hidden = false;
+  }
+
+  function dessiner() {
+    var cles = Object.keys(scenes || {});
+    grille.innerHTML = "";
+    if (!cles.length) {
+      var v = document.createElement("div");
+      v.className = "vide";
+      v.textContent = "Aucune scène. Range tes fenêtres comme tu les veux, puis " +
+                      "« Enregistrer la disposition » : je retiens la place de chacune.";
+      grille.appendChild(v);
+    }
+    cles.sort(function (a, b) { return (scenes[b].ts || 0) - (scenes[a].ts || 0); });
+    cles.forEach(function (nom) {
+      var s = scenes[nom];
+      var el = document.createElement("div");
+      el.className = "s";
+      el.innerHTML = '<div class="n"></div><div class="d"></div><div class="r"></div>' +
+                     '<div class="outils"><div class="ren">✎</div><div class="sup">✕</div></div>';
+      el.querySelector(".n").textContent = nom;
+      var procs = (s.fenetres || []).slice(0, 3).map(function (f) { return f.processus; });
+      el.querySelector(".d").textContent = (s.fenetres || []).length + " fenêtres · " +
+                                           procs.join(", ") + " · " + jour(s.ts);
+
+      el.addEventListener("click", function () {
+        el.className = "s attente";
+        el.querySelector(".r").textContent = "au PC…";
+        ordre("restaurescene", nom, function (a) {
+          el.className = "s " + (a.ok ? "fait" : "erreur");
+          el.querySelector(".r").textContent = (a.out || "").slice(0, 42);
+          setTimeout(function () {
+            el.className = "s";
+            el.querySelector(".r").textContent = "";
+          }, 4000);
+        });
+      });
+
+      el.querySelector(".ren").addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        ouvrirNoms("Renommer « " + nom + " » en :", PROPOSES.concat(cles), function (cible) {
+          voile.hidden = true;
+          if (cible === nom) { return; }
+          var copie = {};
+          cles.forEach(function (k) { copie[k === nom ? cible : k] = scenes[k]; });
+          ecrire(copie).then(function () { etat.textContent = "renommée en « " + cible + " »"; });
+        }, nom);
+      });
+
+      var sup = el.querySelector(".sup");
+      sup.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        if (sup.className.indexOf("confirme") < 0) {          // deux temps, jamais d'un coup
+          sup.className = "sup confirme";
+          sup.textContent = "?";
+          setTimeout(function () { sup.className = "sup"; sup.textContent = "✕"; }, 3000);
+          return;
+        }
+        var copie = {};
+        cles.forEach(function (k) { if (k !== nom) { copie[k] = scenes[k]; } });
+        ecrire(copie).then(function () { etat.textContent = "« " + nom + " » supprimée"; });
+      });
+
+      grille.appendChild(el);
+    });
+    etat.textContent = cles.length + " scène" + (cles.length > 1 ? "s" : "");
+  }
+
+  function lire() {
+    fetch(A + "/kv/scenes", { cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (o) {
+        scenes = (o && typeof o === "object" && !o.length) ? o : {};
+        dessiner();
+      })
+      .catch(function () { dessiner(); });
+  }
+
+  // ---- enregistrer : noms libres ET scènes existantes (pour les mettre à jour)
+  document.getElementById("btn-sauver").addEventListener("click", function (ev) {
+    ev.stopPropagation();
+    var cles = Object.keys(scenes || {});
+    var libres = PROPOSES.filter(function (p) { return cles.indexOf(p) < 0; });
+    if (!libres.length) { libres = ["Scène " + (cles.length + 1)]; }
+    ouvrirNoms("Enregistrer la disposition actuelle sous :", libres.concat(cles), function (p) {
+      voile.hidden = true;
+      etat.textContent = "enregistrement…";
+      ordre("capturescene", p, function (a) {
+        etat.textContent = a.ok ? ("« " + p + " » enregistrée") : (a.out || "échec");
+        lire();
+      });
+    });
+  });
+
+  document.getElementById("btn-lister").addEventListener("click", function (ev) {
+    ev.stopPropagation();
+    etat.textContent = "lecture des fenêtres…";
+    ordre("listefenetres", "", function (a) {
+      etat.textContent = a.out || "";
+      fetch(A + "/kv/fenetres", { cache: "no-store" })
+        .then(function (r) { return r.json(); })
+        .then(function (o) {
+          var corps = document.getElementById("l-corps");
+          corps.innerHTML = "";
+          (o.fenetres || []).forEach(function (f) {
+            var d = document.createElement("div");
+            d.className = "f";
+            var g = document.createElement("span");
+            g.textContent = (f.titre || f.processus || "").slice(0, 62);
+            var h = document.createElement("span");
+            h.textContent = f.x + "," + f.y + " · " + f.w + "×" + f.h;
+            d.appendChild(g); d.appendChild(h);
+            corps.appendChild(d);
+          });
+          document.getElementById("l-titre").textContent =
+            "FENÊTRES OUVERTES (" + (o.fenetres || []).length + ")";
+          lis.hidden = false;
+        })
+        .catch(function () {});
+    });
+  });
+
+  voile.addEventListener("click", function () { voile.hidden = true; });
+  lis.addEventListener("click", function () { lis.hidden = true; });
+
+  lire();
+  setInterval(function () { if (voile.hidden && lis.hidden) { lire(); } }, 20000);
+}());
+</script>
+</body>
+</html>

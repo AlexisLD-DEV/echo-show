@@ -1,0 +1,1274 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Bille</title>
+<style>
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; background: #14100c;
+    touch-action: none; -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  canvas {
+    display: block; width: 100vw; height: 100vh;
+    image-rendering: pixelated; image-rendering: crisp-edges;
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+/* =========================================================================
+   BILLE — une machine à billes sculpturale, low-poly isométrique.
+   Canvas 2D pur, aucune dépendance, pas de WebGL.
+
+   Projection : le plan de jeu (X, Y) est face caméra ; la profondeur Z
+   décale l'écran vers la droite et le bas. Chaque volume reçoit trois
+   tons : dessus éclairé, face avant médiane, flanc gauche sombre.
+
+   Repère monde : X vers la droite, Y vers le haut (la gravité est -Y),
+   Z vers le spectateur. 1 unité ≈ 1 pixel interne.
+
+   Résolution interne 480x240 (agrandie en CSS, pixelated), 30 images/s.
+   ========================================================================= */
+(function (global) {
+  'use strict';
+
+  /* ---------------------------------------------------------------- 0. Base */
+  var LW = 480, LH = 240;
+  var CX = 236, CY = 208;          // origine écran du repère monde
+  var ZX = 0.46, ZY = 0.30;        // décalage écran par unité de profondeur
+  var TAU = Math.PI * 2;
+
+  var G = 270;                     // gravité (unités monde / s²)
+  var FROTT = 0.22;                // frottement de l'air
+  var VMAX = 320;                  // vitesse max d'une bille
+  var RB = 3.5;                    // rayon d'une bille
+  var REST_RAMPE = 0.16;
+  var REST_ROUAGE = 0.30;
+  var REST_AILE = 0.28;
+  var ROULE = 0.75;                // 5/7 : accélération d'une bille qui roule
+  var MAX_BILLES = 34;
+  var MAX_ETINCELLES = 48;
+  var MAX_POLYS = 400;
+  var MAX_APPELS = 900;
+
+  var XMIN = -206, XMAX = 196;     // murs du monde
+  var SPAWN = 0.34;                // secondes entre deux billes
+  var RALENTI_DUREE = 1.5;
+  var RALENTI_ECH = 0.34;
+
+  /* ------------------------------------------------------------ 1. Palette */
+  var C = {
+    laiton: '#c89b3c', cuivre: '#b06b3f', bois: '#7a5230', acier: '#8f9aa8',
+    fond: '#14100c', creme: '#f2e2bf', or: '#f0c04a', noir: '#0c0906',
+    boisClair: '#9c7040', cuir: '#4a2f1c', rouille: '#8a4a2a'
+  };
+
+  var TCACHE = {};
+  function tons(h) {
+    var t = TCACHE[h];
+    if (t) return t;
+    var r = parseInt(h.substr(1, 2), 16), g = parseInt(h.substr(3, 2), 16),
+        b = parseInt(h.substr(5, 2), 16);
+    function m(k) {
+      return 'rgb(' + Math.min(255, Math.round(r * k)) + ',' +
+             Math.min(255, Math.round(g * k)) + ',' +
+             Math.min(255, Math.round(b * k)) + ')';
+    }
+    t = { clair: m(1.36), base: h, sombre: m(0.60), tres: m(0.36), pale: m(1.66) };
+    TCACHE[h] = t;
+    return t;
+  }
+
+  /* ---------------------------------------------------------- 2. Géométrie */
+  function projX(x, z) { return CX + x + z * ZX; }
+  function projY(y, z) { return CY - y + z * ZY; }
+
+  function chemin(c, pts) {
+    c.beginPath();
+    c.moveTo(pts[0][0], pts[0][1]);
+    for (var i = 1; i < pts.length; i++) c.lineTo(pts[i][0], pts[i][1]);
+    c.closePath();
+  }
+
+  /* Boîte iso : flanc gauche sombre, face avant médiane, dessus éclairé. */
+  function boite(c, x, y, z, w, h, d, coul) {
+    var t = tons(coul);
+    var x2 = x + w, y2 = y + h, z2 = z + d;
+    c.fillStyle = t.sombre;
+    chemin(c, [[projX(x, z), projY(y, z)], [projX(x, z2), projY(y, z2)],
+               [projX(x, z2), projY(y2, z2)], [projX(x, z), projY(y2, z)]]);
+    c.fill();
+    c.fillStyle = t.base;
+    chemin(c, [[projX(x, z2), projY(y, z2)], [projX(x2, z2), projY(y, z2)],
+               [projX(x2, z2), projY(y2, z2)], [projX(x, z2), projY(y2, z2)]]);
+    c.fill();
+    c.fillStyle = t.clair;
+    chemin(c, [[projX(x, z), projY(y2, z)], [projX(x2, z), projY(y2, z)],
+               [projX(x2, z2), projY(y2, z2)], [projX(x, z2), projY(y2, z2)]]);
+    c.fill();
+  }
+
+  function croix(o, a, b) {
+    return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  }
+
+  /* Enveloppe convexe : silhouette d'un volume extrudé. */
+  function enveloppe(pts) {
+    var p = pts.slice(0), i;
+    p.sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
+    var h = [], n = p.length;
+    for (i = 0; i < n; i++) {
+      while (h.length >= 2 && croix(h[h.length - 2], h[h.length - 1], p[i]) <= 0) h.pop();
+      h.push(p[i]);
+    }
+    var bas = h.length + 1;
+    for (i = n - 2; i >= 0; i--) {
+      while (h.length >= bas && croix(h[h.length - 2], h[h.length - 1], p[i]) <= 0) h.pop();
+      h.push(p[i]);
+    }
+    h.pop();
+    return h;
+  }
+
+  /* Polygone extrudé en profondeur : silhouette sombre, face avant médiane,
+     arête avant éclairée. */
+  function prisme(c, poly, z1, z2, coul) {
+    var t = tons(coul);
+    var n = poly.length, i;
+    var front = [], tout = [];
+    for (i = 0; i < n; i++) {
+      var f = [projX(poly[i][0], z2), projY(poly[i][1], z2)];
+      var b = [projX(poly[i][0], z1), projY(poly[i][1], z1)];
+      front.push(f);
+      tout.push(f); tout.push(b);
+    }
+    c.fillStyle = t.sombre;
+    chemin(c, enveloppe(tout)); c.fill();
+    c.fillStyle = t.base;
+    chemin(c, front); c.fill();
+    c.strokeStyle = t.clair;
+    c.lineWidth = 1;
+    c.beginPath();
+    c.moveTo(front[0][0], front[0][1]);
+    for (i = 1; i < n; i++) c.lineTo(front[i][0], front[i][1]);
+    c.stroke();
+  }
+
+  function disque(c, x, y, r) {
+    c.moveTo(x + r, y);
+    c.arc(x, y, r, 0, TAU);
+  }
+
+  /* ------------------------------------------------- 3. La machine (monde) */
+  function melangeur(graine) {
+    var s = (graine | 0) || 1;
+    return function () {
+      s = (s * 1103515245 + 12345) & 0x7fffffff;
+      return s / 0x7fffffff;
+    };
+  }
+
+  function machine(graine) {
+    var rnd = melangeur(graine);
+    var mo = {
+      x: 58, y: 52, L: 30, larg: 11,
+      w0: 1.3, w: 1.3, boost: 0, th: rnd() * TAU, frappe: false
+    };
+    mo.cup = null;
+    return {
+      rampes: [
+        { a: [-206, 28], b: [94, 8], ep: 1.2 },          // gouttière inclinée
+        { a: [-170, 148], b: [-48, 108], ep: 1.2 },      // R1 : sous l'entonnoir
+        { a: [-46, 46], b: [52, 30], ep: 1.2 },          // R2 : sous les rouages
+        { a: [94, -8], b: [190, -8], ep: 1.2 }           // fond du bac
+      ],
+      rouages: [
+        { x: -36, y: 78, r: 26, dents: 12, w0: -1.00, ph: rnd() * TAU },
+        { x: 32, y: 58, r: 17, dents: 9, w0: 1.50, ph: rnd() * TAU },
+        { x: 48, y: 92, r: 11, dents: 8, w0: -1.85, ph: rnd() * TAU }
+      ],
+      moulin: mo,
+      entonnoir: { x: -170, yM: 176, hm: 26, yN: 150, hn: 7 },
+      cup: { x: 172, y: 88, r: 14 },
+      bac: { x1: 94, x2: 190, yF: -8, yHaut: 22 },
+      graine: graine | 0
+    };
+  }
+
+  /* Places du tas de billes dans le bac (motif en dôme). */
+  function placesTas(m) {
+    var rnd = melangeur((m.graine || 7) * 31 + 5);
+    var out = [], rangee, i;
+    var larg = [8, 7, 6, 5, 4];
+    var xc = (m.bac.x1 + m.bac.x2) / 2 - 4;
+    for (rangee = 0; rangee < larg.length; rangee++) {
+      var n = larg[rangee];
+      var x0 = xc - (n - 1) * 4;
+      for (i = 0; i < n; i++) {
+        out.push({
+          x: x0 + i * 8 + (rnd() - 0.5) * 1.5,
+          y: m.bac.yF + 3 + rangee * 6.2 + (rnd() - 0.5) * 1.0,
+          z: -4 + rnd() * 8
+        });
+      }
+    }
+    return out;
+  }
+
+  /* --------------------------------------------------- 4. État persistant */
+  function etatParDefaut() {
+    return {
+      highScore: 0, scoreSession: 0, multiplicateur: 1,
+      billes: 0, graine: (Math.random() * 1e9) | 0, horodatage: 0
+    };
+  }
+
+  function num(v, mini, maxi, def) {
+    v = Number(v);
+    if (!isFinite(v)) return def;
+    if (v < mini) return mini;
+    if (v > maxi) return maxi;
+    return v;
+  }
+
+  function etatAssaini(brut) {
+    var d = etatParDefaut(), e = brut && typeof brut === 'object' ? brut : {};
+    var out = {
+      highScore: Math.round(num(e.highScore, 0, 1e12, 0)),
+      scoreSession: Math.round(num(e.scoreSession, 0, 1e12, 0)),
+      multiplicateur: Math.round(num(e.multiplicateur, 1, 6, 1) * 2) / 2,
+      billes: Math.round(num(e.billes, 0, 1e9, 0)),
+      graine: Math.abs(Math.round(num(e.graine, 0, 2147483646, d.graine))) || d.graine,
+      horodatage: Math.round(num(e.horodatage, 0, 1e12, 0))
+    };
+    if (out.highScore < out.scoreSession) out.highScore = out.scoreSession;
+    return out;
+  }
+
+  /* ----------------------------------------------------------- 5. Moteur */
+  function creerMoteur(etat) {
+    var m = machine(etat.graine);
+    m.moulin.cup = m.cup;
+    return {
+      etat: etat,
+      mach: m,
+      t: 0,
+      billes: [],
+      etincelles: [],
+      pops: [],
+      tasPlaces: placesTas(m),
+      ralenti: 0,
+      prochain: 0.35,
+      idBille: 0,
+      decor: null,
+      boostAiles: 0,
+      flash: 0,
+      secousse: 0,
+      stat: {
+        creees: 0, encaissees: 0, bonus: 0, secours: 0,
+        ageTotal: 0, ageMax: 0
+      },
+      compte: { polys: 0, appels: 0 }
+    };
+  }
+
+  function alea(eng) {
+    eng.idBille = (eng.idBille + 1) % 1000000;
+    var s = (eng.etat.graine || 1) * 7 + eng.idBille * 2654435761;
+    s = (s ^ (s >>> 15)) & 0x7fffffff;
+    return s / 0x7fffffff;
+  }
+
+  function nvBille(eng, doree) {
+    if (eng.billes.length >= MAX_BILLES) return null;
+    var e = eng.mach.entonnoir;
+    var r = alea(eng);
+    var b = {
+      x: e.x + (r - 0.5) * 13,
+      y: e.yM - 10,
+      vx: (r - 0.5) * 10,
+      vy: -8,
+      r: RB,
+      z: -3 + alea(eng) * 6,
+      age: 0,
+      repos: 0,
+      or: !!doree,
+      val: doree ? 10 : 1
+    };
+    eng.billes.push(b);
+    eng.stat.creees++;
+    return b;
+  }
+
+  /* ---------------------------------------------------------- 6. Physique */
+  function collerSegment(b, s, h) {
+    var ax = s.a[0], ay = s.a[1], bx = s.b[0], by = s.b[1];
+    var dx = bx - ax, dy = by - ay;
+    var L2 = dx * dx + dy * dy;
+    if (L2 < 1e-6) return;
+    var tt = ((b.x - ax) * dx + (b.y - ay) * dy) / L2;
+    tt = tt < 0 ? 0 : (tt > 1 ? 1 : tt);
+    var cx = ax + dx * tt, cy = ay + dy * tt;
+    var L = Math.sqrt(L2);
+    var n0x = -dy / L, n0y = dx / L;
+    if (n0y < 0) { n0x = -n0x; n0y = -n0y; }
+    var dist = (b.x - cx) * n0x + (b.y - cy) * n0y;
+    var lim = b.r + s.ep;
+    if (dist > lim) return;
+    if (dist >= 0) {
+      b.x += n0x * (lim - dist);
+      b.y += n0y * (lim - dist);
+      var vn = b.vx * n0x + b.vy * n0y;
+      if (vn < 0) {
+        b.vx -= n0x * vn * (1 + REST_RAMPE);
+        b.vy -= n0y * vn * (1 + REST_RAMPE);
+      }
+      // la pente accélère la bille
+      var tx = dx / L, ty = dy / L;
+      var at = -G * ty * ROULE;
+      b.vx += tx * at * h;
+      b.vy += ty * at * h;
+    } else if (dist > -lim * 3) {
+      b.x += n0x * (-lim - dist);
+      b.y += n0y * (-lim - dist);
+      var vn2 = b.vx * n0x + b.vy * n0y;
+      if (vn2 > 0) { b.vx -= n0x * vn2 * 1.2; b.vy -= n0y * vn2 * 1.2; }
+    }
+  }
+
+  function collerRouage(b, g) {
+    var dx = b.x - g.x, dy = b.y - g.y;
+    var d2 = dx * dx + dy * dy;
+    var lim = g.r + b.r + 1;
+    if (d2 > lim * lim) return;
+    var d = Math.sqrt(d2) || 1e-6;
+    var nx = dx / d, ny = dy / d;
+    b.x = g.x + nx * lim;
+    b.y = g.y + ny * lim;
+    // vitesse de la dent au point de contact : v = omega . z ^ r
+    var rx = nx * g.r, ry = ny * g.r;
+    var svx = -g.w * ry, svy = g.w * rx;
+    var rvx = b.vx - svx, rvy = b.vy - svy;
+    var vn = rvx * nx + rvy * ny;
+    if (vn < 0) {
+      rvx -= nx * vn * (1 + REST_ROUAGE);
+      rvy -= ny * vn * (1 + REST_ROUAGE);
+    }
+    // les dents entraînent la bille
+    var tx = -ny, ty = nx;
+    var vt = rvx * tx + rvy * ty;
+    rvx -= tx * vt * 0.34;
+    rvy -= ty * vt * 0.34;
+    b.vx = svx + rvx;
+    b.vy = svy + rvy;
+  }
+
+  function collerAiles(b, mo) {
+    for (var i = 0; i < 4; i++) {
+      var th = mo.th + i * (Math.PI / 2);
+      var c = Math.cos(th), s = Math.sin(th);
+      var ox = b.x - mo.x, oy = b.y - mo.y;
+      var u = ox * c + oy * s;
+      var v = -ox * s + oy * c;
+      var demie = mo.larg / 2 + b.r;
+      if (u < -demie || u > mo.L + demie) continue;
+      if (Math.abs(v) > demie) continue;
+      var sgn = v >= 0 ? 1 : -1;
+      var nx = -s * sgn, ny = c * sgn;
+      var uu = u < 0 ? 0 : (u > mo.L ? mo.L : u);
+      var svx = -mo.w * uu * s, svy = mo.w * uu * c;
+      var vn = (b.vx - svx) * nx + (b.vy - svy) * ny;
+      if (vn < 0) {
+        b.vx -= nx * vn * (1 + REST_AILE);
+        b.vy -= ny * vn * (1 + REST_AILE);
+      }
+      var ecart = demie - Math.abs(v);
+      b.x += nx * ecart;
+      b.y += ny * ecart;
+      // pale lancée : la bille est cueillie et dirigée vers le godet
+      if (mo.frappe) {
+        var dxc = mo.cup.x - b.x, dyc = mo.cup.y - b.y;
+        var dc = Math.sqrt(dxc * dxc + dyc * dyc) || 1;
+        b.vx += dxc / dc * 54 + 22;
+        b.vy += dyc / dc * 54 + 22;
+        b.repos = 0;
+      }
+    }
+  }
+
+  function physBille(eng, b, h) {
+    b.age += h;
+    b.vy -= G * h;
+    var fr = 1 - FROTT * h;
+    b.vx *= fr; b.vy *= fr;
+    b.x += b.vx * h;
+    b.y += b.vy * h;
+
+    if (b.x < XMIN) { b.x = XMIN; if (b.vx < 0) b.vx = -b.vx * 0.45; }
+    if (b.x > XMAX) { b.x = XMAX; if (b.vx > 0) b.vx = -b.vx * 0.45; }
+
+    var rampes = eng.mach.rampes, i, s;
+    for (i = 0; i < rampes.length; i++) {
+      s = rampes[i];
+      if (b.x < Math.min(s.a[0], s.b[0]) - 9 || b.x > Math.max(s.a[0], s.b[0]) + 9) continue;
+      collerSegment(b, s, h);
+    }
+    var rouages = eng.mach.rouages, g;
+    for (i = 0; i < rouages.length; i++) {
+      g = rouages[i];
+      if (Math.abs(b.x - g.x) > g.r + b.r + 4) continue;
+      if (Math.abs(b.y - g.y) > g.r + b.r + 4) continue;
+      collerRouage(b, g);
+    }
+    var mo = eng.mach.moulin;
+    if (Math.abs(b.x - mo.x) < mo.L + b.r + 4 && Math.abs(b.y - mo.y) < mo.L + b.r + 4) {
+      collerAiles(b, mo);
+    }
+
+    var v2 = b.vx * b.vx + b.vy * b.vy;
+    if (v2 > VMAX * VMAX) {
+      var k = VMAX / Math.sqrt(v2);
+      b.vx *= k; b.vy *= k;
+      v2 = VMAX * VMAX;
+    }
+    // la machine vibre : une bille immobile est délogée (jamais cumulative)
+    if (v2 < 36) {
+      b.repos += h;
+      if (b.repos > 0.9) { b.vx += 44; b.vy = 24; b.repos = 0; }
+    } else {
+      b.repos = 0;
+    }
+    if (!isFinite(b.x) || !isFinite(b.y) || !isFinite(b.vx) || !isFinite(b.vy)) {
+      b.x = eng.mach.entonnoir.x; b.y = eng.mach.entonnoir.yN + 8;
+      b.vx = 0; b.vy = 0; b.repos = 0;
+    }
+    if (b.y < -16) { b.y = -16; if (b.vy < 0) b.vy = -b.vy * 0.3; }
+  }
+
+  /* ------------------------------------------------------- 7. Encaissement */
+  function encaisser(eng, b, bonus) {
+    var e = eng.etat;
+    var pts = (bonus ? 30 : 10) * (b.or ? 10 : 1) * e.multiplicateur;
+    e.scoreSession += Math.round(pts);
+    if (e.scoreSession > e.highScore) e.highScore = e.scoreSession;
+    e.billes += 1;
+    e.multiplicateur = Math.min(6, 1 + Math.floor(e.billes / 20) * 0.5);
+    eng.stat.encaissees++;
+    if (bonus) eng.stat.bonus++;
+    eng.stat.ageTotal += b.age;
+    if (b.age > eng.stat.ageMax) eng.stat.ageMax = b.age;
+    var cx = eng.mach.cup;
+    var px = bonus ? cx.x : (eng.mach.bac.x1 + eng.mach.bac.x2) / 2;
+    var py = bonus ? cx.y + 8 : eng.mach.bac.yHaut + 4;
+    if (eng.pops.length < 5) {
+      eng.pops.push({ x: px, y: py, t: 1, txt: '+' + Math.round(pts), bonus: !!bonus });
+    }
+    if (bonus || b.or) eng.flash = Math.min(1, eng.flash + 0.5);
+  }
+
+  function retirer(eng, idx) {
+    eng.billes[idx] = eng.billes[eng.billes.length - 1];
+    eng.billes.pop();
+  }
+
+  function etincelles(eng, x, y, n, teinte) {
+    for (var i = 0; i < n; i++) {
+      if (eng.etincelles.length >= MAX_ETINCELLES) break;
+      var a = Math.random() * TAU, v = 40 + Math.random() * 95;
+      eng.etincelles.push({
+        x: x, y: y, vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+        t: 0.35 + Math.random() * 0.4, teinte: teinte
+      });
+    }
+  }
+
+  /* ------------------------------------------------------------ 8. Boucle */
+  function etape(eng, dt) {
+    if (!isFinite(dt) || dt <= 0) dt = 1 / 30;
+    if (dt > 0.12) dt = 0.12;
+    eng.t += dt;
+
+    if (eng.ralenti > 0) eng.ralenti -= dt;
+    if (eng.boostAiles > 0) eng.boostAiles -= dt;
+    if (eng.flash > 0) eng.flash = Math.max(0, eng.flash - dt * 1.6);
+    if (eng.secousse > 0) eng.secousse = Math.max(0, eng.secousse - dt * 2.5);
+
+    var ech = eng.ralenti > 0 ? RALENTI_ECH : 1;
+    var hp = dt * ech;
+
+    var i, g;
+    for (i = 0; i < eng.mach.rouages.length; i++) {
+      g = eng.mach.rouages[i];
+      g.w = g.w0 + 0.22 * Math.sin(eng.t * 2.3 + g.ph);
+      g.th = (g.th || 0) + g.w * hp;
+    }
+    var mo = eng.mach.moulin;
+    mo.frappe = eng.boostAiles > 0;
+    var cible = mo.frappe ? 6.2 : mo.w0;
+    mo.w += (cible - mo.w) * Math.min(1, hp * 4);
+    mo.th += (mo.w + 0.30 * Math.sin(eng.t * 1.7)) * hp;
+
+    eng.prochain -= dt;
+    if (eng.prochain <= 0) {
+      eng.prochain = SPAWN;
+      nvBille(eng, false);
+    }
+
+    for (i = eng.billes.length - 1; i >= 0; i--) {
+      var b = eng.billes[i];
+      var sp = Math.sqrt(b.vx * b.vx + b.vy * b.vy);
+      var n = sp > 150 ? 4 : (sp > 60 ? 2 : 1);
+      var h = hp / n, j;
+      for (j = 0; j < n; j++) physBille(eng, b, h);
+
+      var cp = eng.mach.cup;
+      if (Math.abs(b.x - cp.x) < cp.r && b.y > cp.y - 7 && b.y < cp.y + 11) {
+        encaisser(eng, b, true);
+        etincelles(eng, b.x, b.y, 8, 1);
+        retirer(eng, i);
+        continue;
+      }
+      if (b.x > eng.mach.bac.x1 + 6 && b.y < eng.mach.bac.yHaut + 2) {
+        encaisser(eng, b, false);
+        retirer(eng, i);
+        continue;
+      }
+      // filet : une bille égarée est comptée, jamais perdue
+      if (b.age > 45) {
+        eng.stat.secours++;
+        encaisser(eng, b, false);
+        retirer(eng, i);
+      }
+    }
+
+    for (i = eng.etincelles.length - 1; i >= 0; i--) {
+      var p = eng.etincelles[i];
+      p.t -= dt;
+      if (p.t <= 0) { eng.etincelles.splice(i, 1); continue; }
+      p.vy -= G * 0.9 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+    }
+
+    for (i = eng.pops.length - 1; i >= 0; i--) {
+      var po = eng.pops[i];
+      po.t -= dt * 0.85;
+      po.y += dt * 13;
+      if (po.t <= 0) eng.pops.splice(i, 1);
+    }
+  }
+
+  /* ------------------------------------------------------------- 9. Décor */
+  function dessinerDecor(c, eng) {
+    var m = eng.mach, i;
+    var e = m.entonnoir, mo = m.moulin, cp = m.cup, bac = m.bac;
+
+    // fond chaud
+    c.fillStyle = C.fond;
+    c.fillRect(0, 0, LW, LH);
+    var gr = c.createRadialGradient(CX - 40, 70, 8, CX - 30, 120, 290);
+    gr.addColorStop(0, 'rgba(126,82,42,0.55)');
+    gr.addColorStop(0.5, 'rgba(58,36,19,0.32)');
+    gr.addColorStop(1, 'rgba(6,4,3,0.94)');
+    c.fillStyle = gr;
+    c.fillRect(0, 0, LW, LH);
+
+    // panneau de fond
+    var bg = c.createLinearGradient(0, 0, 0, LH);
+    bg.addColorStop(0, '#3d2917');
+    bg.addColorStop(0.7, '#251a10');
+    bg.addColorStop(1, '#160f09');
+    c.fillStyle = bg;
+    c.fillRect(projX(-214, -40), projY(188, -40), 420, 210);
+
+    // planches
+    c.strokeStyle = 'rgba(0,0,0,0.20)';
+    c.lineWidth = 1;
+    for (i = 0; i < 7; i++) {
+      var yy = 30 + i * 26;
+      c.beginPath();
+      c.moveTo(projX(-214, -40), projY(yy, -40));
+      c.lineTo(projX(206, -40), projY(yy, -40));
+      c.stroke();
+    }
+
+    // ---- socle incliné : le plan sur lequel repose toute la machine
+    prisme(c, [[-214, 34], [206, 8], [206, -18], [-214, 8]], -42, 26, C.bois);
+    // dessus du socle, éclairé
+    c.fillStyle = tons(C.bois).clair;
+    chemin(c, [[projX(-214, -42), projY(34, -42)], [projX(206, -42), projY(8, -42)],
+               [projX(206, 26), projY(8, 26)], [projX(-214, 26), projY(34, 26)]]);
+    c.fill();
+    // lames du plancher incliné
+    c.strokeStyle = 'rgba(0,0,0,0.20)';
+    c.lineWidth = 1;
+    for (i = 1; i < 9; i++) {
+      var xl = -214 + i * 47;
+      c.beginPath();
+      c.moveTo(projX(xl, -42), projY(34 - (xl + 214) * 0.0619, -42));
+      c.lineTo(projX(xl, 26), projY(34 - (xl + 214) * 0.0619, 26));
+      c.stroke();
+    }
+    // chanfrein avant du socle, liseré de laiton
+    c.fillStyle = 'rgba(200,155,60,0.16)';
+    chemin(c, [[projX(-214, 26), projY(34, 26)], [projX(206, 26), projY(8, 26)],
+               [projX(206, 26), projY(3, 26)], [projX(-214, 26), projY(29, 26)]]);
+    c.fill();
+
+    // ---- structure : deux montants + rail haut
+    boite(c, -206, -10, -14, 13, 196, 18, C.bois);
+    boite(c, 183, -10, -14, 13, 138, 18, C.bois);
+    prisme(c, [[-202, 188], [188, 150], [188, 140], [-202, 178]], -14, 12, C.boisClair);
+    // tirants du rail
+    boite(c, -176, 158, -6, 7, 24, 12, C.acier);
+    boite(c, 60, 130, -6, 7, 14, 12, C.acier);
+    boite(c, -206, 186, -14, 13, 6, 18, C.laiton);
+    boite(c, 183, 126, -14, 13, 6, 18, C.laiton);
+    // contrefiches
+    prisme(c, [[-206, 30], [-176, 24], [-176, 32], [-206, 40]], -8, 8, C.boisClair);
+    prisme(c, [[186, 26], [166, 20], [166, 28], [186, 36]], -8, 8, C.boisClair);
+
+    // ---- entonnoir (trémie facettée + potence)
+    boite(c, e.x + 8, e.yM - 4, -2, 30, 7, 14, C.acier);           // potence
+    boite(c, e.x - e.hm - 4, e.yM - 3, -13, e.hm * 2 + 8, 7, 26, C.cuivre);
+    prisme(c, [[e.x - e.hm, e.yM], [e.x + e.hm, e.yM],
+               [e.x + e.hn, e.yN], [e.x - e.hn, e.yN]], -13, 13, C.cuivre);
+    // gorge sombre : on voit l'intérieur de la trémie
+    c.fillStyle = '#150e07';
+    chemin(c, [[projX(e.x - e.hm + 5, 14), projY(e.yM - 4, 14)],
+               [projX(e.x + e.hm - 5, 14), projY(e.yM - 4, 14)],
+               [projX(e.x + e.hn + 1, 14), projY(e.yN + 4, 14)],
+               [projX(e.x - e.hn - 1, 14), projY(e.yN + 4, 14)]]);
+    c.fill();
+    boite(c, e.x - 9, e.yN - 10, -9, 18, 11, 18, C.laiton);        // collier du col
+    // billes en réserve dans la trémie
+    var reserve = [[-20, 168], [-12, 169], [-4, 168], [4, 169], [12, 168],
+                   [-16, 161], [-7, 162], [2, 161], [11, 162], [-11, 155], [0, 156]];
+    c.fillStyle = tons(C.laiton).base;
+    c.beginPath();
+    for (i = 0; i < reserve.length; i++) {
+      disque(c, projX(e.x + reserve[i][0], 13), projY(reserve[i][1], 13), RB);
+    }
+    c.fill();
+    c.fillStyle = '#f6e6b8';
+    c.beginPath();
+    for (i = 0; i < reserve.length; i++) {
+      disque(c, projX(e.x + reserve[i][0], 13) - 0.9, projY(reserve[i][1], 13) - 1.1, 1.0);
+    }
+    c.fill();
+
+    // ---- rampes
+    for (i = 0; i < m.rampes.length; i++) {
+      var s = m.rampes[i];
+      if (i === 3) continue;                       // fond du bac : avec le bac
+      var ax = s.a[0], ay = s.a[1], bx = s.b[0], by = s.b[1];
+      var dx = bx - ax, dy = by - ay, L = Math.sqrt(dx * dx + dy * dy);
+      var nx = -dy / L, ny = dx / L;
+      if (ny < 0) { nx = -nx; ny = -ny; }
+      var E = i === 0 ? 7 : 5;
+      var coul = i === 0 ? C.bois : C.acier;
+      prisme(c, [[ax, ay], [bx, by], [bx - nx * E, by - ny * E], [ax - nx * E, ay - ny * E]],
+             -8, 8, coul);
+      // joue avant éclairée (la bille roule dans la gorge)
+      c.fillStyle = i === 0 ? tons(C.bois).clair : tons(C.laiton).clair;
+      chemin(c, [[projX(ax, 8), projY(ay, 8)], [projX(bx, 8), projY(by, 8)],
+                 [projX(bx, 8), projY(by - 2.2, 8)], [projX(ax, 8), projY(ay - 2.2, 8)]]);
+      c.fill();
+      if (i > 0) {
+        // joue arrière
+        c.fillStyle = tons(C.acier).sombre;
+        chemin(c, [[projX(ax, -8), projY(ay, -8)], [projX(bx, -8), projY(by, -8)],
+                   [projX(bx, -8), projY(by + 4, -8)], [projX(ax, -8), projY(ay + 4, -8)]]);
+        c.fill();
+      }
+      // appuis
+      var yrade = i === 1 ? 158 : 30;
+      var yradb = i === 1 ? 140 : 18;
+      boite(c, ax - 4, ay - 2, -6, 8, Math.max(8, yrade - ay + 2), 12, C.acier);
+      boite(c, bx - 4, by - 2, -6, 8, Math.max(8, yradb - by + 2), 12, C.acier);
+    }
+
+    // ---- paliers des rouages
+    boite(c, -46, 46, -16, 9, 18, 12, C.acier);
+    boite(c, 26, 34, -16, 9, 18, 12, C.acier);
+    boite(c, 42, 74, -16, 9, 12, 12, C.acier);
+
+    // ---- bâti du moulin
+    boite(c, mo.x - 9, 12, -16, 15, 30, 14, C.bois);
+    boite(c, mo.x - 13, 38, -19, 23, 11, 16, C.laiton);
+
+    // ---- mâts et bras du godet bonus
+    boite(c, cp.x + 12, 30, -10, 8, 66, 12, C.acier);
+    boite(c, cp.x - 4, cp.y - 4, -10, 22, 6, 14, C.acier);
+    boite(c, cp.x - cp.r, cp.y - 6, -10, cp.r * 2, 6, 20, C.laiton);      // fond
+    boite(c, cp.x - cp.r, cp.y - 1, 6, cp.r * 2, 7, 4, C.cuivre);         // lèvre avant
+    boite(c, cp.x - cp.r, cp.y - 1, -10, 4, 8, 16, C.laiton);             // joue gauche
+    boite(c, cp.x + cp.r - 4, cp.y - 1, -10, 4, 8, 16, C.laiton);         // joue droite
+    // intérieur du godet
+    c.fillStyle = '#170f07';
+    chemin(c, [[projX(cp.x - cp.r + 4, 8), projY(cp.y - 2, 8)],
+               [projX(cp.x + cp.r - 4, 8), projY(cp.y - 2, 8)],
+               [projX(cp.x + cp.r - 4, 8), projY(cp.y - 14, 8)],
+               [projX(cp.x - cp.r + 4, 8), projY(cp.y - 14, 8)]]);
+    c.fill();
+
+    // ---- bac (parois : la face avant est dessinée après le tas)
+    var w2 = bac.x2 - bac.x1;
+    boite(c, bac.x1, bac.yF - 6, -14, w2, 8, 10, C.cuir);            // semelle
+    boite(c, bac.x1, bac.yF + 2, -14, w2, 30, 6, C.bois);            // paroi arrière
+    boite(c, bac.x2 - 9, bac.yF, -14, 9, 40, 38, C.bois);            // paroi droite
+    boite(c, bac.x2 - 9, bac.yHaut + 14, -14, 9, 6, 38, C.laiton);   // chapeau
+    boite(c, bac.x1, bac.yF, -14, 7, 26, 30, C.bois);                // paroi gauche
+    // intérieur sombre
+    c.fillStyle = '#150e07';
+    chemin(c, [[projX(bac.x1 + 7, 10), projY(bac.yHaut, 10)],
+               [projX(bac.x2 - 9, 10), projY(bac.yHaut, 10)],
+               [projX(bac.x2 - 9, 10), projY(bac.yF, 10)],
+               [projX(bac.x1 + 7, 10), projY(bac.yF, 10)]]);
+    c.fill();
+    // traits de planches
+    c.strokeStyle = 'rgba(0,0,0,0.22)';
+    c.beginPath();
+    c.moveTo(projX(bac.x1, 38), projY(bac.yF + 12, 38));
+    c.lineTo(projX(bac.x2 - 9, 38), projY(bac.yF + 12, 38));
+    c.moveTo(projX(bac.x1, 38), projY(bac.yF + 26, 38));
+    c.lineTo(projX(bac.x2 - 9, 38), projY(bac.yF + 26, 38));
+    c.stroke();
+
+    // ---- boulons
+    c.fillStyle = tons(C.laiton).clair;
+    var boulons = [[-200, 168], [-200, 40], [189, 118], [189, 30], [-60, 132], [110, 12]];
+    for (i = 0; i < boulons.length; i++) {
+      c.beginPath();
+      disque(c, projX(boulons[i][0], 6), projY(boulons[i][1], 6), 1.7);
+      c.fill();
+    }
+
+    // ---- cartouche du bac
+    c.fillStyle = 'rgba(10,7,4,0.60)';
+    c.fillRect(336, 176, 92, 15);
+    c.strokeStyle = 'rgba(200,155,60,0.34)';
+    c.lineWidth = 1;
+    c.strokeRect(336.5, 176.5, 91, 14);
+
+    // ---- cartouche du HUD
+    c.fillStyle = 'rgba(10,7,4,0.72)';
+    c.fillRect(330, 3, 147, 58);
+    c.strokeStyle = 'rgba(200,155,60,0.40)';
+    c.lineWidth = 1;
+    c.strokeRect(330.5, 3.5, 146, 57);
+    c.fillStyle = 'rgba(200,155,60,0.28)';
+    c.fillRect(330, 3, 147, 1);
+  }
+
+  /* --------------------------------------------------- 10. Rendu animé */
+  function dessinerRouages(c, eng, cm) {
+    for (var i = 0; i < eng.mach.rouages.length; i++) {
+      var g = eng.mach.rouages[i];
+      var th = (g.th || 0) + g.ph;
+      var n = g.dents, j;
+      var coul = i === 1 ? C.acier : C.laiton;
+      var t = tons(coul);
+      var front = [], sil = [];
+      for (j = 0; j < n * 2; j++) {
+        var a = th + j * Math.PI / n;
+        var rr = (j % 2 === 0) ? g.r : g.r * 0.79;
+        var px = g.x + Math.cos(a) * rr, py = g.y + Math.sin(a) * rr;
+        front.push([projX(px, 8), projY(py, 8)]);
+        sil.push([projX(px, -8), projY(py, -8)]);
+      }
+      c.fillStyle = t.sombre;
+      chemin(c, enveloppe(sil.concat(front)));
+      c.fill(); cm.polys++; cm.appels++;
+      c.fillStyle = t.base;
+      chemin(c, front);
+      c.fill(); cm.polys++; cm.appels++;
+      // dents éclairées (celles tournées vers la lumière)
+      c.fillStyle = t.clair;
+      c.beginPath();
+      for (j = 0; j < n; j++) {
+        var a0 = th + j * 2 * Math.PI / n;
+        var a1 = a0 + Math.PI / n;
+        var ca = Math.cos(a0), sa = Math.sin(a0);
+        if (ca * 0.45 + sa * 0.89 > 0.30) {
+          c.moveTo(projX(g.x + ca * g.r * 0.79, 8), projY(g.y + sa * g.r * 0.79, 8));
+          c.lineTo(projX(g.x + ca * g.r, 8), projY(g.y + sa * g.r, 8));
+          c.lineTo(projX(g.x + Math.cos(a1) * g.r, 8), projY(g.y + Math.sin(a1) * g.r, 8));
+        }
+      }
+      c.fill(); cm.appels++; cm.polys += n;
+      // rayons
+      c.strokeStyle = t.sombre;
+      c.lineWidth = 2;
+      c.beginPath();
+      for (j = 0; j < 4; j++) {
+        var ar = th + j * Math.PI / 4 + 0.3;
+        c.moveTo(projX(g.x + Math.cos(ar) * g.r * 0.22, 9), projY(g.y + Math.sin(ar) * g.r * 0.22, 9));
+        c.lineTo(projX(g.x + Math.cos(ar) * g.r * 0.74, 9), projY(g.y + Math.sin(ar) * g.r * 0.74, 9));
+      }
+      c.stroke(); cm.appels++;
+      // moyeu
+      c.fillStyle = tons(C.acier).sombre;
+      c.beginPath(); disque(c, projX(g.x, 10), projY(g.y, 10), g.r * 0.24);
+      c.fill(); cm.appels++; cm.polys++;
+      c.fillStyle = t.pale;
+      c.beginPath(); disque(c, projX(g.x - 0.8, 11), projY(g.y + 1, 11), g.r * 0.10);
+      c.fill(); cm.appels++; cm.polys++;
+    }
+  }
+
+  function dessinerMoulin(c, eng, cm) {
+    var mo = eng.mach.moulin;
+    var tp = tons(C.laiton), tc = tons(C.cuivre);
+    var i;
+    for (i = 0; i < 4; i++) {
+      var th = mo.th + i * (Math.PI / 2);
+      var cs = Math.cos(th), sn = Math.sin(th);
+      var w2 = mo.larg / 2;
+      var poly = [
+        [mo.x + cs * 6 - sn * w2, mo.y + sn * 6 + cs * w2],
+        [mo.x + cs * mo.L - sn * w2, mo.y + sn * mo.L + cs * w2],
+        [mo.x + cs * mo.L + sn * w2, mo.y + sn * mo.L - cs * w2],
+        [mo.x + cs * 6 + sn * w2, mo.y + sn * 6 - cs * w2]
+      ];
+      prisme(c, poly, -6, 6, C.cuivre);
+      cm.appels += 3; cm.polys += 3;
+      // voilure : panneau clair sur la pale
+      c.fillStyle = mo.frappe ? tons(C.or).clair : 'rgba(240,226,191,0.16)';
+      chemin(c, [[projX(poly[0][0], 6), projY(poly[0][1], 6)],
+                 [projX(poly[1][0], 6), projY(poly[1][1], 6)],
+                 [projX(poly[2][0], 6), projY(poly[2][1], 6)],
+                 [projX(poly[3][0], 6), projY(poly[3][1], 6)]]);
+      c.fill(); cm.appels++; cm.polys++;
+      // arête de la pale
+      c.strokeStyle = tp.clair;
+      c.lineWidth = 1;
+      c.beginPath();
+      c.moveTo(projX(poly[0][0], 7), projY(poly[0][1], 7));
+      c.lineTo(projX(poly[1][0], 7), projY(poly[1][1], 7));
+      c.stroke(); cm.appels++;
+    }
+    // jante et moyeu
+    c.strokeStyle = tc.sombre;
+    c.lineWidth = 1.6;
+    c.beginPath();
+    disque(c, projX(mo.x, -1), projY(mo.y, -1), mo.L * 0.82);
+    c.stroke(); cm.appels++;
+    c.fillStyle = tc.sombre;
+    c.beginPath(); disque(c, projX(mo.x, 7), projY(mo.y, 7), 8);
+    c.fill(); cm.appels++; cm.polys++;
+    c.fillStyle = tp.clair;
+    c.beginPath(); disque(c, projX(mo.x, 8), projY(mo.y, 8), 3.8);
+    c.fill(); cm.appels++; cm.polys++;
+    c.fillStyle = tons(C.bois).sombre;
+    c.beginPath(); disque(c, projX(mo.x, 9), projY(mo.y, 9), 1.6);
+    c.fill(); cm.appels++; cm.polys++;
+  }
+
+  function dessinerBilles(c, eng, cm) {
+    var i, j, b;
+    var groupes = [[], [], []];
+    var ors = [];
+    for (i = 0; i < eng.billes.length; i++) {
+      b = eng.billes[i];
+      var px = projX(b.x, b.z), py = projY(b.y, b.z);
+      if (px < -10 || px > LW + 10 || py < -10 || py > LH + 10) continue;
+      if (b.or) { ors.push([px, py]); continue; }
+      var k = b.z < -1 ? 0 : (b.z > 1 ? 2 : 1);
+      groupes[k].push([px, py]);
+    }
+    var tl = tons(C.laiton);
+    for (i = 0; i < 3; i++) {
+      if (!groupes[i].length) continue;
+      c.fillStyle = i === 0 ? tl.sombre : (i === 1 ? tl.base : tl.clair);
+      c.beginPath();
+      for (j = 0; j < groupes[i].length; j++) disque(c, groupes[i][j][0], groupes[i][j][1], RB);
+      c.fill();
+      cm.appels++; cm.polys += groupes[i].length;
+    }
+    c.fillStyle = '#f8ebc4';
+    c.beginPath();
+    for (i = 0; i < 3; i++) {
+      for (j = 0; j < groupes[i].length; j++) {
+        disque(c, groupes[i][j][0] - 1.0, groupes[i][j][1] - 1.2, 1.1);
+      }
+    }
+    c.fill(); cm.appels++;
+
+    for (i = 0; i < ors.length; i++) {
+      c.fillStyle = 'rgba(240,192,74,0.18)';
+      c.beginPath(); disque(c, ors[i][0], ors[i][1], RB * 2.8);
+      c.fill(); cm.appels++; cm.polys++;
+      c.fillStyle = '#ffd766';
+      c.beginPath(); disque(c, ors[i][0], ors[i][1], RB * 1.3);
+      c.fill(); cm.appels++; cm.polys++;
+      c.fillStyle = '#fffbe8';
+      c.beginPath(); disque(c, ors[i][0] - 0.8, ors[i][1] - 1.0, 1.5);
+      c.fill(); cm.appels++; cm.polys++;
+    }
+  }
+
+  function dessinerTas(c, eng, cm) {
+    var e = eng.etat, i;
+    var n = Math.min(e.billes, eng.tasPlaces.length);
+    var bac = eng.mach.bac;
+    if (n > 0) {
+      var clair = [], sombre = [];
+      for (i = 0; i < n; i++) {
+        var p = eng.tasPlaces[i];
+        var px = projX(p.x, p.z), py = projY(p.y, p.z);
+        if (i % 3 === 0) sombre.push([px, py]); else clair.push([px, py]);
+      }
+      c.fillStyle = tons(C.laiton).sombre;
+      c.beginPath();
+      for (i = 0; i < sombre.length; i++) disque(c, sombre[i][0], sombre[i][1], RB);
+      c.fill(); cm.appels++; cm.polys += sombre.length;
+      c.fillStyle = tons(C.laiton).base;
+      c.beginPath();
+      for (i = 0; i < clair.length; i++) disque(c, clair[i][0], clair[i][1], RB);
+      c.fill(); cm.appels++; cm.polys += clair.length;
+      c.fillStyle = '#f2dc9a';
+      c.beginPath();
+      for (i = 0; i < n; i++) {
+        var q = eng.tasPlaces[i];
+        disque(c, projX(q.x, q.z) - 0.9, projY(q.y, q.z) - 1.1, 1.0);
+      }
+      c.fill(); cm.appels++;
+    }
+    // billes accumulées dans le godet bonus
+    var nb = Math.min(eng.stat.bonus, 6);
+    if (nb > 0) {
+      var cp = eng.mach.cup;
+      c.fillStyle = tons(C.or).base;
+      c.beginPath();
+      for (i = 0; i < nb; i++) {
+        disque(c, projX(cp.x - cp.r + 5 + (i % 3) * 7, 8), projY(cp.y - 4 + Math.floor(i / 3) * 6, 8), RB * 0.9);
+      }
+      c.fill(); cm.appels++; cm.polys += nb;
+    }
+    // face avant du bac, par-dessus le tas
+    boite(c, bac.x1, bac.yF, 12, bac.x2 - bac.x1, 15, 10, C.bois);
+    boite(c, bac.x1, bac.yF + 15, 12, bac.x2 - bac.x1, 3, 10, C.laiton);
+    cm.appels += 6; cm.polys += 6;
+  }
+
+  function dessinerEtincelles(c, eng, cm) {
+    if (!eng.etincelles.length) return;
+    var chaud = [], vif = [];
+    var i;
+    for (i = 0; i < eng.etincelles.length; i++) {
+      var p = eng.etincelles[i];
+      var px = projX(p.x, 6) | 0, py = projY(p.y, 6) | 0;
+      if (p.teinte === 1) vif.push([px, py]); else chaud.push([px, py]);
+    }
+    if (chaud.length) {
+      c.fillStyle = '#f0c04a';
+      for (i = 0; i < chaud.length; i++) c.fillRect(chaud[i][0], chaud[i][1], 2, 2);
+      cm.appels += chaud.length; cm.polys += chaud.length;
+    }
+    if (vif.length) {
+      c.fillStyle = '#fff4cf';
+      for (i = 0; i < vif.length; i++) c.fillRect(vif[i][0], vif[i][1], 2, 2);
+      cm.appels += vif.length; cm.polys += vif.length;
+    }
+  }
+
+  function groupe(n) {
+    return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  }
+
+  function dessinerHUD(c, eng, cm) {
+    var e = eng.etat, i;
+    var x = 470;
+    c.textAlign = 'right';
+    c.textBaseline = 'alphabetic';
+
+    c.fillStyle = 'rgba(200,155,60,0.85)';
+    c.font = 'bold 7px monospace';
+    c.fillText('SCORE', x, 14);
+    cm.appels++;
+
+    c.fillStyle = C.creme;
+    c.font = 'bold 23px monospace';
+    c.fillText(groupe(e.scoreSession), x, 35);
+    cm.appels++;
+
+    c.fillStyle = 'rgba(240,226,191,0.70)';
+    c.font = 'bold 9px monospace';
+    c.fillText('record ' + groupe(e.highScore), x, 47);
+    cm.appels++;
+
+    c.fillStyle = C.laiton;
+    c.font = 'bold 9px monospace';
+    c.fillText(groupe(e.billes) + ' billes  \u00d7' + e.multiplicateur.toFixed(1), x, 58);
+    cm.appels++;
+
+    // compteur du bac, juste au-dessus de la caisse
+    var bac = eng.mach.bac;
+    c.textAlign = 'center';
+    c.fillStyle = 'rgba(240,226,191,0.90)';
+    c.font = 'bold 9px monospace';
+    c.fillText('BAC ' + groupe(e.billes), 382, 187);
+    cm.appels++;
+
+    if (eng.ralenti > 0) {
+      var a = Math.min(1, eng.ralenti / 0.5);
+      c.fillStyle = 'rgba(240,192,74,' + (0.26 * a) + ')';
+      c.fillRect(0, 0, LW, LH);
+      cm.appels++;
+      c.textAlign = 'center';
+      c.fillStyle = 'rgba(255,244,208,' + (0.95 * a) + ')';
+      c.font = 'bold 13px monospace';
+      c.fillText('R A L E N T I', 214, 26);
+      cm.appels++;
+    }
+
+    c.textAlign = 'center';
+    for (i = 0; i < eng.pops.length; i++) {
+      var p = eng.pops[i];
+      c.globalAlpha = Math.max(0, Math.min(1, p.t));
+      c.fillStyle = p.bonus ? '#ffd766' : C.creme;
+      c.font = 'bold 10px monospace';
+      c.fillText(p.txt, projX(p.x, 12), projY(p.y, 12));
+      cm.appels++;
+    }
+    c.globalAlpha = 1;
+
+    if (eng.flash > 0.01) {
+      c.strokeStyle = 'rgba(240,192,74,' + (0.45 * eng.flash) + ')';
+      c.lineWidth = 2;
+      c.strokeRect(1, 1, LW - 2, LH - 2);
+      cm.appels++;
+    }
+  }
+
+  function rendre(eng, ctx) {
+    var cm = eng.compte;
+    cm.polys = 0; cm.appels = 0;
+    ctx.globalAlpha = 1;
+    ctx.lineWidth = 1;
+    var sec = eng.secousse;
+    if (sec > 0.02) {
+      // secousse : le choc du tap fait trembler la machine
+      ctx.fillStyle = C.fond;
+      ctx.fillRect(0, 0, LW, LH);
+      ctx.save();
+      ctx.translate(Math.sin(eng.t * 71) * sec * 1.6, Math.cos(eng.t * 57) * sec * 1.3);
+      cm.appels += 4;
+    }
+    if (eng.decor) {
+      ctx.drawImage(eng.decor, 0, 0);
+      cm.appels++;
+    } else {
+      dessinerDecor(ctx, eng);
+    }
+    dessinerRouages(ctx, eng, cm);
+    dessinerMoulin(ctx, eng, cm);
+    dessinerBilles(ctx, eng, cm);
+    dessinerTas(ctx, eng, cm);
+    dessinerEtincelles(ctx, eng, cm);
+    if (sec > 0.02) {
+      ctx.restore();
+      cm.appels++;
+      // le HUD ne tremble pas
+    }
+    dessinerHUD(ctx, eng, cm);
+    return cm;
+  }
+
+  /* --------------------------------------------------------------- 11. Taps */
+  function tap(eng, sx, sy) {
+    var e = eng.mach.entonnoir;
+    var fx = projX(e.x, 8), fy = projY((e.yM + e.yN) / 2, 8);
+    if ((sx - fx) * (sx - fx) + (sy - fy) * (sy - fy) < 44 * 44) {
+      if (eng.ralenti <= 0) {
+        var nb = nvBille(eng, true);
+        if (nb) { nb.x = e.x; nb.y = e.yN + 4; nb.vx = 0; nb.vy = -30; }
+        eng.ralenti = RALENTI_DUREE;
+        eng.secousse = 1;
+        etincelles(eng, e.x, e.yN + 4, 12, 1);
+        return 'entonnoir';
+      }
+      return 'rien';
+    }
+    var mo = eng.mach.moulin;
+    var mx = projX(mo.x, 4), my = projY(mo.y, 4);
+    if ((sx - mx) * (sx - mx) + (sy - my) * (sy - my) < 52 * 52) {
+      eng.boostAiles = 3.0;
+      etincelles(eng, mo.x, mo.y, 14, 1);
+      eng.flash = Math.min(1, eng.flash + 0.35);
+      return 'ailes';
+    }
+    var best = -1, bd = 28 * 28, i, b;
+    for (i = 0; i < eng.billes.length; i++) {
+      b = eng.billes[i];
+      var px = projX(b.x, b.z), py = projY(b.y, b.z);
+      var dd = (sx - px) * (sx - px) + (sy - py) * (sy - py);
+      if (dd < bd) { bd = dd; best = i; }
+    }
+    if (best >= 0) {
+      b = eng.billes[best];
+      b.vy = Math.max(b.vy, 0) + 150;
+      b.vx += (Math.random() - 0.5) * 80;
+      b.repos = 0;
+      etincelles(eng, b.x, b.y, 14, 1);
+      return 'bille';
+    }
+    return 'rien';
+  }
+
+  /* -------------------------------------------------------- 12. Persistance */
+  function chargerEtat(cle, base) {
+    if (!cle || typeof fetch !== 'function') return Promise.resolve(null);
+    var url = base + '/a/' + encodeURIComponent(cle) + '/kv/bille';
+    return new Promise(function (res) {
+      var fini = false;
+      var t = setTimeout(function () { if (!fini) { fini = true; res(null); } }, 4000);
+      try {
+        fetch(url, { cache: 'no-store' }).then(function (r) {
+          if (!r.ok) throw new Error('http ' + r.status);
+          return r.json();
+        }).then(function (j) {
+          if (fini) return;
+          fini = true; clearTimeout(t);
+          res(j && typeof j === 'object' ? j : null);
+        }).catch(function () {
+          if (fini) return;
+          fini = true; clearTimeout(t); res(null);
+        });
+      } catch (err) {
+        if (!fini) { fini = true; clearTimeout(t); res(null); }
+      }
+    });
+  }
+
+  function sauverEtat(cle, base, etat) {
+    if (!cle || typeof fetch !== 'function') return;
+    var copie = {
+      highScore: etat.highScore,
+      scoreSession: etat.scoreSession,
+      multiplicateur: etat.multiplicateur,
+      billes: etat.billes,
+      graine: etat.graine,
+      horodatage: Math.floor(Date.now() / 1000)
+    };
+    etat.horodatage = copie.horodatage;
+    try {
+      fetch(base + '/a/' + encodeURIComponent(cle) + '/kv/bille', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(copie)
+      }).catch(function () { /* hors ligne : on réessaiera */ });
+    } catch (err) { /* jamais bloquant */ }
+  }
+
+  /* ---------------------------------------------------------- 13. Démarrage */
+  function demarrer() {
+    var cv = document.getElementById('c');
+    if (!cv) return;
+    cv.width = LW; cv.height = LH;
+    var ctx = cv.getContext('2d');
+    if (ctx) ctx.imageSmoothingEnabled = false;
+
+    var CLE = new URLSearchParams(location.search).get('k') || '';
+    var BASE = location.pathname.replace(/\/apps\/.*$/, '').replace(/\/$/, '');
+
+    var eng = creerMoteur(etatParDefaut());
+    global.BILLE_MOTEUR = eng;
+
+    // décor statique pré-rendu : une seule image par frame
+    try {
+      var off = document.createElement('canvas');
+      off.width = LW; off.height = LH;
+      var octx = off.getContext('2d');
+      if (octx) {
+        octx.imageSmoothingEnabled = false;
+        dessinerDecor(octx, eng);
+        eng.decor = off;
+      }
+    } catch (err) { eng.decor = null; }
+
+    var dernier = 0, acc = 0, PAS = 1 / 30;
+    function boucle(now) {
+      var dt = dernier ? (now - dernier) / 1000 : PAS;
+      dernier = now;
+      if (!isFinite(dt) || dt <= 0) dt = PAS;
+      if (dt > 0.5) dt = PAS;
+      acc += dt;
+      var garde = 0;
+      try {
+        while (acc >= PAS && garde < 6) { etape(eng, PAS); acc -= PAS; garde++; }
+        if (garde >= 6) acc = 0;
+        rendre(eng, ctx);
+      } catch (err) {
+        if (global.console && global.console.error) global.console.error('bille', err);
+      }
+      requestAnimationFrame(boucle);
+    }
+    requestAnimationFrame(boucle);
+
+    chargerEtat(CLE, BASE).then(function (brut) {
+      if (!brut) return;
+      var e0 = etatAssaini(brut);
+      var n = creerMoteur(e0);
+      n.decor = eng.decor;
+      n.t = eng.t;
+      global.BILLE_MOTEUR = n;
+      eng = n;
+    });
+
+    setInterval(function () { sauverEtat(CLE, BASE, eng.etat); }, 20000);
+    global.addEventListener('pagehide', function () { sauverEtat(CLE, BASE, eng.etat); });
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'hidden') sauverEtat(CLE, BASE, eng.etat);
+    });
+
+    function taper(cx, cy) {
+      var r = cv.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      tap(global.BILLE_MOTEUR || eng,
+          (cx - r.left) / r.width * LW,
+          (cy - r.top) / r.height * LH);
+    }
+    cv.addEventListener('pointerdown', function (ev) {
+      ev.preventDefault(); taper(ev.clientX, ev.clientY);
+    }, { passive: false });
+    cv.addEventListener('touchstart', function (ev) {
+      if (ev.touches && ev.touches.length) {
+        ev.preventDefault();
+        taper(ev.touches[0].clientX, ev.touches[0].clientY);
+      }
+    }, { passive: false });
+  }
+
+  /* ------------------------------------------------------------- 14. Export */
+  global.BILLE = {
+    LARGEUR: LW, HAUTEUR: LH, MAX_POLYS: MAX_POLYS, MAX_APPELS: MAX_APPELS,
+    MAX_BILLES: MAX_BILLES, RB: RB, SPAWN: SPAWN,
+    etatParDefaut: etatParDefaut,
+    etatAssaini: etatAssaini,
+    creerMoteur: creerMoteur,
+    etape: etape,
+    rendre: rendre,
+    tap: tap,
+    projX: projX,
+    projY: projY,
+    dessinerDecor: dessinerDecor,
+    machine: machine,
+    groupe: groupe
+  };
+
+  if (typeof document !== 'undefined' && document.getElementById) {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', demarrer);
+    } else {
+      demarrer();
+    }
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+</script>
+</body>
+</html>

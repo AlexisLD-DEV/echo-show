@@ -1,0 +1,1902 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Ronron</title>
+<style>
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; background: #000;
+    touch-action: none; -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  canvas {
+    display: block; width: 100vw; height: 100vh;
+    image-rendering: pixelated; image-rendering: crisp-edges;
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+/* =========================================================================
+   RONRON — un chat low-poly qui chasse tout seul.
+   Rendu 3D maison en canvas 2D : projection perspective manuelle, faces
+   plates, tri par profondeur (painter), brouillard. Aucune dépendance.
+   Résolution interne 480x240, agrandie en CSS jusqu'à 960x480.
+   ========================================================================= */
+(function (global) {
+  'use strict';
+
+  /* ---------------------------------------------------------------------
+     0. Constantes
+     --------------------------------------------------------------------- */
+  var LARGEUR = 480, HAUTEUR = 240;      // résolution interne
+  var FOC = 240;                          // focale : hfov 90°, vfov 53°
+  var CX = LARGEUR / 2, CY = HAUTEUR / 2;
+  var MAX_FACES = 400;                    // plafond de polygones par image
+  var NEAR = 0.12;                        // plan rapproché (la scène reste devant)
+  var TANGAGE_CAM = 0.10;                 // caméra légèrement inclinée : moins de ciel vide
+  var COS_T = Math.cos(TANGAGE_CAM), SIN_T = Math.sin(TANGAGE_CAM);
+  var PLAFOND_HORS_ECRAN = 8 * 3600;      // 8 h de gain hors écran au maximum
+  var RENDEMENT_HORS_ECRAN = 0.5;         // 50 % du rendement normal
+
+  // Palette de la scène : 16 teintes. Les indices 9 et 10 sont la robe et le
+  // motif du chat : ils viennent du génome.
+  var SOL = 0, BOIS_FONCE = 1, MUR = 2, HERBE = 3, HERBE_FONCE = 4, TRONC = 5,
+      FEUILLAGE = 6, TAPIS = 7, TISSU = 8, ROBE = 9, MOTIF = 10, OR = 11, CIEL = 12,
+      SOL_CLAIR = 13, BLANC = 14, OMBRE = 15, NOIR = 16;
+  var NCOUL = 17;
+
+  var PAL_JOUR = [
+    [185, 134, 85],   // 0 sol : parquet #b98655
+    [122, 84, 52],    // 1 bois sombre (meubles, panier)
+    [239, 230, 213],  // 2 murs crème #efe6d5
+    [111, 170, 90],   // 3 herbe du jardin #6faa5a
+    [84, 138, 72],    // 4 herbe sombre
+    [138, 98, 64],    // 5 tronc
+    [86, 146, 74],    // 6 feuillage
+    [201, 110, 78],   // 7 tapis (terracotta)
+    [214, 146, 110],  // 8 tissu (coussin, balle)
+    [160, 130, 110],  // 9 robe (recalculée depuis le génome)
+    [96, 74, 62],     // 10 motif (recalculé depuis le génome)
+    [245, 197, 66],   // 11 or
+    [168, 212, 255],  // 12 ciel #a8d4ff
+    [198, 148, 98],   // 13 latte claire du parquet
+    [247, 241, 228],  // 14 blanc chaud (plinthes, cadre de fenêtre)
+    [58, 40, 28],     // 15 ombre portée
+    [28, 24, 30]      // 16 noir des yeux et de la truffe
+  ];
+  var PAL_NUIT = [
+    [96, 70, 46], [56, 38, 24], [150, 144, 140], [52, 76, 52], [38, 56, 40],
+    [62, 44, 30], [40, 62, 44], [108, 60, 46], [116, 80, 64], [92, 74, 64],
+    [54, 42, 36], [255, 214, 120], [30, 42, 82], [110, 88, 64], [140, 136, 128],
+    [18, 12, 8], [16, 14, 20]
+  ];
+
+  var BRUME = [0, 0.10, 0.26];            // 3 niveaux de brouillard
+  var LUM = [0.72, 0.87, 1.0];            // 3 niveaux de luminosité par face
+  var LX = -0.36, LY = 0.74, LZ = -0.575; // lumière douce venant de la fenêtre
+
+  /* ---------------------------------------------------------------------
+     1. Petits utilitaires
+     --------------------------------------------------------------------- */
+  function borne(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  function melange(a, b, t) { return a + (b - a) * t; }
+  function tirer(a, b) { return a + Math.random() * (b - a); }
+  function choisir(tab) { return tab[(Math.random() * tab.length) | 0]; }
+  // nombre sûr : borné, jamais NaN (les sauvegardes peuvent être abîmées)
+  function nb(v, def, a, b) {
+    var n = typeof v === 'number' ? v : parseFloat(v);
+    if (!isFinite(n)) return def;
+    return borne(n, a === undefined ? -Infinity : a, b === undefined ? Infinity : b);
+  }
+  function groupe(n) { // 1240 -> "1 240"
+    n = Math.round(n);
+    var s = String(Math.abs(n)), out = '';
+    while (s.length > 3) { out = ' ' + s.slice(-3) + out; s = s.slice(0, -3); }
+    return (n < 0 ? '-' : '') + s + out;
+  }
+  function dureeLisible(sec) {
+    if (sec < 90) return Math.round(sec) + ' s';
+    if (sec < 3600) return Math.round(sec / 60) + ' min';
+    var h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
+    return m ? h + ' h ' + m : h + ' h';
+  }
+
+  /* ---------------------------------------------------------------------
+     2. Génome — traits procéduraux, persistants, héréditaires
+     --------------------------------------------------------------------- */
+  var MOTIFS = ['uni', 'taches', 'rayures'];
+  var TEMPERAMENTS = ['chasseur', 'reveur', 'glouton', 'calin'];
+
+  function genomeAleatoire() {
+    return {
+      teinte: tirer(0, 360),
+      motif: choisir(MOTIFS),
+      taille: tirer(0.3, 1),
+      agilite: tirer(0, 1),
+      curiosite: tirer(0, 1),
+      paresse: tirer(0, 1),
+      temperament: choisir(TEMPERAMENTS)
+    };
+  }
+
+  // Un chaton = mélange du parent + mutation. On ne copie jamais tel quel.
+  function chaton(parent) {
+    parent = genomeAssaini(parent || {});
+    var g = {
+      teinte: (parent.teinte + tirer(-42, 42) + 360) % 360,
+      motif: Math.random() < 0.22 ? choisir(MOTIFS) : parent.motif,
+      taille: borne(parent.taille + tirer(-0.16, 0.16), 0.18, 1),
+      agilite: borne(parent.agilite + tirer(-0.17, 0.17), 0, 1),
+      curiosite: borne(parent.curiosite + tirer(-0.17, 0.17), 0, 1),
+      paresse: borne(parent.paresse + tirer(-0.17, 0.17), 0, 1),
+      temperament: Math.random() < 0.3 ? choisir(TEMPERAMENTS) : parent.temperament
+    };
+    return g;
+  }
+
+  function genomeAssaini(g) {
+    g = g && typeof g === 'object' ? g : {};
+    return {
+      teinte: ((nb(g.teinte, Math.random() * 360, -1e6, 1e6) % 360) + 360) % 360,
+      motif: MOTIFS.indexOf(g.motif) >= 0 ? g.motif : choisir(MOTIFS),
+      taille: nb(g.taille, 0.55, 0.1, 1),
+      agilite: nb(g.agilite, 0.5, 0, 1),
+      curiosite: nb(g.curiosite, 0.5, 0, 1),
+      paresse: nb(g.paresse, 0.5, 0, 1),
+      temperament: TEMPERAMENTS.indexOf(g.temperament) >= 0 ? g.temperament : choisir(TEMPERAMENTS)
+    };
+  }
+
+  function hsl2rgb(h, s, l) {
+    h = ((h % 360) + 360) % 360;
+    var c = (1 - Math.abs(2 * l - 1)) * s;
+    var x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+    var m = l - c / 2, r = 0, g2 = 0, b = 0;
+    if (h < 60) { r = c; g2 = x; }
+    else if (h < 120) { r = x; g2 = c; }
+    else if (h < 180) { g2 = c; b = x; }
+    else if (h < 240) { g2 = x; b = c; }
+    else if (h < 300) { r = x; b = c; }
+    else { r = c; b = x; }
+    return [(r + m) * 255, (g2 + m) * 255, (b + m) * 255];
+  }
+  // Robes plausibles pour un chat. Le génome tire une teinte 0-360, mais la projeter
+  // directement en HSL donnait des chats violets ou verts : on la rabat sur une palette
+  // de pelages réels. La teinte reste transmissible et mutante d'une génération à l'autre.
+  var ROBES = [
+    [66, 66, 74],     // noir (éclairci pour rester lisible sur le mur)
+    [96, 99, 110],    // gris bleu
+    [176, 181, 190],  // gris clair
+    [232, 217, 189],  // crème
+    [201, 128, 74],   // roux
+    [224, 154, 76],   // orange
+    [107, 74, 54],    // chocolat
+    [169, 116, 76],   // tigré brun
+    [236, 228, 216],  // blanc cassé
+    [122, 90, 72]     // écaille
+  ];
+  function robeRgb(g) {
+    g = genomeAssaini(g);
+    var h = ((g.teinte % 360) + 360) % 360;
+    var base = ROBES[Math.floor(h / 36) % ROBES.length];
+    var att = 0.88 + g.taille * 0.18 + g.curiosite * 0.06;  // léger écart de luminosité
+    return [Math.min(255, base[0] * att), Math.min(255, base[1] * att), Math.min(255, base[2] * att)];
+  }
+  function motifRgb(g) {
+    g = genomeAssaini(g);
+    var r = robeRgb(g), k = 0.50 + g.paresse * 0.14;
+    return [r[0] * k, r[1] * k, r[2] * k];
+  }
+
+  /* ---------------------------------------------------------------------
+     3. Rendement — le cœur de l'idle, et le calcul hors écran (pur, testable)
+     --------------------------------------------------------------------- */
+  function prisesParSeconde(g) {
+    g = genomeAssaini(g);
+    var periode = 6.5 - 2.5 * g.agilite + 3 * g.paresse; // 4 s (agile) à 9,5 s (paresseux)
+    return 1 / periode;
+  }
+
+  // points moyens d'une prise, multiplicateur permanent compris
+  function rendementParSeconde(g, mult) {
+    g = genomeAssaini(g);
+    var m = nb(mult, 1, 1, 1e6);
+    var bonusTaille = 0.85 + g.taille * 0.35;
+    var bonusParesse = 1 + g.paresse * 0.8;   // un paresseux rapporte plus gros
+    var bonusTemp = g.temperament === 'glouton' ? 1.3 : (g.temperament === 'chasseur' ? 1.12 : 1);
+    return prisesParSeconde(g) * 2.6 * bonusParesse * bonusTaille * bonusTemp * m;
+  }
+
+  // Gain hors écran : 50 % du rendement, plafonné à 8 h, jamais NaN, jamais négatif.
+  function gainHorsEcran(etat, maintenantSec) {
+    var vide = { secondes: 0, utilise: 0, points: 0, proies: 0, plafond: false, minutes: 0 };
+    if (!etat || typeof etat !== 'object') return vide;
+    var t = typeof etat.horodatage === 'number' ? etat.horodatage : NaN;
+    if (!isFinite(t) || t <= 0) return vide;
+    var now = typeof maintenantSec === 'number' && isFinite(maintenantSec) ? maintenantSec : Date.now() / 1000;
+    var sec = now - t;
+    if (!isFinite(sec) || sec < 0) sec = 0;
+    var utilise = Math.min(sec, PLAFOND_HORS_ECRAN);
+    var taux = rendementParSeconde(etat.genome, etat.multiplicateur);
+    if (!isFinite(taux) || taux < 0) taux = 0;
+    var points = Math.floor(taux * utilise * RENDEMENT_HORS_ECRAN);
+    var proies = Math.floor(prisesParSeconde(etat.genome) * utilise * RENDEMENT_HORS_ECRAN);
+    if (!isFinite(points)) points = 0;
+    if (!isFinite(proies)) proies = 0;
+    return {
+      secondes: sec, utilise: utilise, points: points, proies: proies,
+      plafond: sec > PLAFOND_HORS_ECRAN, minutes: utilise / 60
+    };
+  }
+
+  /* ---------------------------------------------------------------------
+     4. État persistant
+     --------------------------------------------------------------------- */
+  function etatParDefaut() {
+    return {
+      version: 1,
+      genome: genomeAleatoire(),
+      generation: 1,
+      multiplicateur: 1,
+      scoreSession: 0,
+      highScore: 0,
+      scoreTotal: 0,
+      lignee: [],
+      nbChatons: 0,
+      prochainPalier: 260,
+      horodatage: Math.floor(Date.now() / 1000),
+      stats: { prises: 0, dorees: 0, sessions: 1 }
+    };
+  }
+
+  function etatAssaini(brut) {
+    var d = etatParDefaut();
+    if (!brut || typeof brut !== 'object') return d;
+    var e = {
+      version: 1,
+      genome: genomeAssaini(brut.genome),
+      generation: Math.round(nb(brut.generation, 1, 1, 1e6)),
+      multiplicateur: Math.round(nb(brut.multiplicateur, 1, 1, 1e5)),
+      scoreSession: Math.max(0, Math.floor(nb(brut.scoreSession, 0, 0, 1e12))),
+      highScore: Math.max(0, Math.floor(nb(brut.highScore, 0, 0, 1e12))),
+      scoreTotal: Math.max(0, Math.floor(nb(brut.scoreTotal, 0, 0, 1e13))),
+      lignee: [],
+      nbChatons: Math.round(nb(brut.nbChatons, 0, 0, 1e6)),
+      prochainPalier: Math.max(50, Math.round(nb(brut.prochainPalier, 260, 50, 1e12))),
+      horodatage: Math.floor(nb(brut.horodatage, 0, 0, 1e11)),
+      stats: {
+        prises: Math.max(0, Math.floor(nb(brut.stats && brut.stats.prises, 0, 0, 1e12))),
+        dorees: Math.max(0, Math.floor(nb(brut.stats && brut.stats.dorees, 0, 0, 1e9))),
+        sessions: Math.max(1, Math.floor(nb(brut.stats && brut.stats.sessions, 1, 1, 1e9)))
+      }
+    };
+    // lignée : on garde les 12 derniers chats, jamais n'importe quoi
+    if (Array.isArray(brut.lignee)) {
+      for (var i = 0; i < brut.lignee.length && e.lignee.length < 12; i++) {
+        var l = brut.lignee[i];
+        if (!l || typeof l !== 'object') continue;
+        e.lignee.push({
+          genome: genomeAssaini(l.genome),
+          score: Math.max(0, Math.floor(nb(l.score, 0, 0, 1e12))),
+          generation: Math.round(nb(l.generation, 1, 1, 1e6))
+        });
+      }
+    }
+    if (e.highScore < e.scoreSession) e.highScore = e.scoreSession;
+    return e;
+  }
+
+  /* ---------------------------------------------------------------------
+     5. Géométrie 3D : projection, culling, tri, brouillard
+     --------------------------------------------------------------------- */
+  var camX = 0, camY = 0.72, camZ = -1.15, cosL = 1, sinL = 0;
+  var PAL = [];
+  var cacheCoul = [];
+  var QP = new Float64Array(18);           // points du polygone courant (6 max)
+  var RT = new Float64Array(3 * 44);       // points temporaires (anneaux, oreilles…)
+  var POOLF = [];
+  var nbFaces = 0;
+  var bornesCalque = [0, 0, 0, 0, 0, 0];   // jardin / murs / sol / tissus / ombres / objets
+  var calqueCourant = 0;
+  var ORDRE = [];
+  var LX2 = LX, LY2 = LY, LZ2 = LZ;
+
+  (function initPool() {
+    for (var i = 0; i < MAX_FACES + 20; i++) {
+      POOLF.push({ n: 0, px: new Float64Array(6), py: new Float64Array(6), z: 0, c: 0, s: 0, f: 0, a: 1 });
+    }
+  })();
+
+  // couleur finale d'une face : palette + niveau de lumière + niveau de brouillard
+  function couleur(c, sh, fg) {
+    var k = c * 9 + sh * 3 + fg;
+    var v = cacheCoul[k];
+    if (v === undefined) {
+      var p = PAL[c] || [128, 128, 128];
+      var m = LUM[sh];
+      var t = BRUME[fg];
+      var f = PAL[CIEL] || [0, 0, 0];
+      var r = p[0] * m, g2 = p[1] * m, b = p[2] * m;
+      r = r + (f[0] - r) * t;
+      g2 = g2 + (f[1] - g2) * t;
+      b = b + (f[2] - b) * t;
+      v = 'rgb(' + (r < 0 ? 0 : r | 0) + ',' + (g2 < 0 ? 0 : g2 | 0) + ',' + (b < 0 ? 0 : b | 0) + ')';
+      cacheCoul[k] = v;
+    }
+    return v;
+  }
+
+  function reinitPalette() {
+    PAL = new Array(NCOUL);
+    cacheCoul = new Array(NCOUL * 9);
+  }
+
+  // Polygonisation : QP contient n points *3. Culling + projection.
+  function pousser(n, coul, doubleFace, alpha) {
+    if (nbFaces >= MAX_FACES) return;
+    var ax = QP[0], ay = QP[1], az = QP[2];
+    var ux = QP[3] - ax, uy = QP[4] - ay, uz = QP[5] - az;
+    var vx = QP[6] - ax, vy = QP[7] - ay, vz = QP[8] - az;
+    var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    var mx = 0, my = 0, mz = 0, i;
+    for (i = 0; i < n; i++) { mx += QP[i * 3]; my += QP[i * 3 + 1]; mz += QP[i * 3 + 2]; }
+    mx /= n; my /= n; mz /= n;
+    // face arrière : inutile de la projeter (sauf surfaces doubles)
+    if (!doubleFace) {
+      var dot = nx * (camX - mx) + ny * (camY - my) + nz * (camZ - mz);
+      if (dot <= 0) return;
+    }
+    var len = Math.sqrt(nx * nx + ny * ny + nz * nz);
+    if (!(len > 0)) return;
+    var lam = (nx * LX2 + ny * LY2 + nz * LZ2) / len;
+    if (lam < 0) lam = -lam;
+    var sh = lam > 0.68 ? 2 : (lam > 0.40 ? 1 : 0);
+
+    var f = POOLF[nbFaces];
+    var zs = 0;
+    for (i = 0; i < n; i++) {
+      var dx = QP[i * 3] - camX, dy = QP[i * 3 + 1] - camY, dz = QP[i * 3 + 2] - camZ;
+      var cxx = dx * cosL + dz * sinL;
+      var cyy = dy * COS_T + (-dx * sinL + dz * cosL) * SIN_T;
+      var czz = -dy * SIN_T + (-dx * sinL + dz * cosL) * COS_T;
+      if (!(czz > NEAR) || !isFinite(czz)) return; // derrière la caméra : on abandonne la face
+      var sx = CX + FOC * cxx / czz;
+      var sy = CY - FOC * cyy / czz;
+      if (!isFinite(sx) || !isFinite(sy)) return;
+      f.px[i] = sx; f.py[i] = sy;
+      zs += czz;
+    }
+    var prof = zs / n;
+    var fg = prof < 5.6 ? 0 : (prof < 9.5 ? 1 : 2);
+    f.n = n; f.z = prof; f.c = coul; f.s = sh; f.f = fg;
+    f.a = alpha === undefined ? 1 : alpha;
+    nbFaces++;
+  }
+
+  function quad(coul, doubleFace, x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3, alpha) {
+    QP[0] = x0; QP[1] = y0; QP[2] = z0;
+    QP[3] = x1; QP[4] = y1; QP[5] = z1;
+    QP[6] = x2; QP[7] = y2; QP[8] = z2;
+    QP[9] = x3; QP[10] = y3; QP[11] = z3;
+    pousser(4, coul, doubleFace, alpha);
+  }
+
+  /* ---- briques de volume facetté -------------------------------------- */
+
+  // Point local (lx,ly,lz) -> RT[i] : lacet autour de Y puis tangage autour de X,
+  // puis translation. C'est le repère du chat et de tous ses morceaux.
+  function loc(lx, ly, lz, ox, oy, oz, c, s, cp, sp, i) {
+    var ly2 = ly * cp - lz * sp, lz2 = ly * sp + lz * cp;
+    RT[i * 3]     = ox + lx * c + lz2 * s;
+    RT[i * 3 + 1] = oy + ly2;
+    RT[i * 3 + 2] = oz - lx * s + lz2 * c;
+  }
+
+  // face à partir d'indices de RT (triangle si i3 < 0). Toujours double-face :
+  // l'ordre des sommets n'a alors aucune importance.
+  function faceRT(coul, i0, i1, i2, i3) {
+    QP[0] = RT[i0 * 3]; QP[1] = RT[i0 * 3 + 1]; QP[2] = RT[i0 * 3 + 2];
+    QP[3] = RT[i1 * 3]; QP[4] = RT[i1 * 3 + 1]; QP[5] = RT[i1 * 3 + 2];
+    QP[6] = RT[i2 * 3]; QP[7] = RT[i2 * 3 + 1]; QP[8] = RT[i2 * 3 + 2];
+    if (i3 >= 0) {
+      QP[9] = RT[i3 * 3]; QP[10] = RT[i3 * 3 + 1]; QP[11] = RT[i3 * 3 + 2];
+      pousser(4, coul, true);
+    } else {
+      pousser(3, coul, true);
+    }
+  }
+
+  // polygone à n sommets consécutifs de RT (bouchon d'un tronc)
+  function faceRTn(coul, base, compte) {
+    for (var i = 0; i < compte; i++) {
+      QP[i * 3] = RT[(base + i) * 3];
+      QP[i * 3 + 1] = RT[(base + i) * 3 + 1];
+      QP[i * 3 + 2] = RT[(base + i) * 3 + 2];
+    }
+    pousser(compte, coul, true);
+  }
+
+  // Volume fuselé à facettes : des anneaux [z, rx, ry] empilés le long de l'axe
+  // local +z, refermés par deux bouchons. Aucun lissage : les facettes se voient.
+  // masque(i, j) permet de colorer certaines facettes (robe du chat).
+  function tronc(ox, oy, oz, yaw, pitch, anneaux, coul, coul2, masque, seg) {
+    var c = Math.cos(yaw || 0), s = Math.sin(yaw || 0);
+    var cp = Math.cos(pitch || 0), sp = Math.sin(pitch || 0);
+    var n = anneaux.length, i, j, j2, a, ang, col;
+    if (seg === undefined) seg = 6;
+    if (n > 7) n = 7;
+    for (i = 0; i < n; i++) {
+      a = anneaux[i];
+      for (j = 0; j < seg; j++) {
+        ang = j * (Math.PI * 2 / seg) + Math.PI / seg;
+        loc(Math.cos(ang) * a[1], Math.sin(ang) * a[2], a[0], ox, oy, oz, c, s, cp, sp, i * seg + j);
+      }
+    }
+    for (i = 0; i < n - 1; i++) {
+      for (j = 0; j < seg; j++) {
+        j2 = (j + 1) % seg;
+        col = (masque && masque(i, j)) ? coul2 : coul;
+        faceRT(col, i * seg + j, i * seg + j2, (i + 1) * seg + j2, (i + 1) * seg + j);
+      }
+    }
+    faceRTn(coul, 0, seg);
+    faceRTn(coul, (n - 1) * seg, seg);
+  }
+
+  // Ombre portée : tache sombre translucide posée à plat sur le sol.
+  function ombre(x, z, rx, rz, a, yaw) {
+    var c = Math.cos(yaw || 0), s = Math.sin(yaw || 0);
+    for (var i = 0; i < 6; i++) {
+      var ang = i * Math.PI / 3;
+      var lx = Math.cos(ang) * rx, lz = Math.sin(ang) * rz;
+      QP[i * 3] = x + lx * c + lz * s;
+      QP[i * 3 + 1] = 0.004;
+      QP[i * 3 + 2] = z - lx * s + lz * c;
+    }
+    pousser(6, OMBRE, true, a);
+  }
+
+  // Boîte orientée : yaw autour de Y, tangage autour de X. 8 coins, 6 faces.
+  var CC = new Float64Array(24);
+  function boite(bx, by, bz, hx, hy, hz, coul, yaw, pitch) {
+    var c = Math.cos(yaw || 0), s = Math.sin(yaw || 0);
+    var cp = Math.cos(pitch || 0), sp = Math.sin(pitch || 0);
+    for (var i = 0; i < 8; i++) {
+      var lx = (i & 1) ? hx : -hx;
+      var ly = (i & 2) ? hy : -hy;
+      var lz = (i & 4) ? hz : -hz;
+      var ly2 = ly * cp - lz * sp;
+      var lz2 = ly * sp + lz * cp;
+      CC[i * 3] = bx + lx * c + lz2 * s;
+      CC[i * 3 + 1] = by + ly2;
+      CC[i * 3 + 2] = bz - lx * s + lz2 * c;
+    }
+    // a=0 b=1 c=3 d=2 e=4 f=5 g=7 h=6 (a..d en z-, e..h en z+)
+    var A = 0, B = 1, C = 3, D = 2, E = 4, F = 5, G = 7, H = 6;
+    quad(coul, false, CC[A*3],CC[A*3+1],CC[A*3+2], CC[B*3],CC[B*3+1],CC[B*3+2],
+                    CC[F*3],CC[F*3+1],CC[F*3+2], CC[E*3],CC[E*3+1],CC[E*3+2]);   // bas
+    quad(coul, false, CC[D*3],CC[D*3+1],CC[D*3+2], CC[H*3],CC[H*3+1],CC[H*3+2],
+                    CC[G*3],CC[G*3+1],CC[G*3+2], CC[C*3],CC[C*3+1],CC[C*3+2]);   // haut
+    quad(coul, false, CC[A*3],CC[A*3+1],CC[A*3+2], CC[E*3],CC[E*3+1],CC[E*3+2],
+                    CC[H*3],CC[H*3+1],CC[H*3+2], CC[D*3],CC[D*3+1],CC[D*3+2]);   // gauche
+    quad(coul, false, CC[B*3],CC[B*3+1],CC[B*3+2], CC[C*3],CC[C*3+1],CC[C*3+2],
+                    CC[G*3],CC[G*3+1],CC[G*3+2], CC[F*3],CC[F*3+1],CC[F*3+2]);   // droite
+    quad(coul, false, CC[E*3],CC[E*3+1],CC[E*3+2], CC[F*3],CC[F*3+1],CC[F*3+2],
+                    CC[G*3],CC[G*3+1],CC[G*3+2], CC[H*3],CC[H*3+1],CC[H*3+2]);   // avant (z+)
+    quad(coul, false, CC[A*3],CC[A*3+1],CC[A*3+2], CC[D*3],CC[D*3+1],CC[D*3+2],
+                    CC[C*3],CC[C*3+1],CC[C*3+2], CC[B*3],CC[B*3+1],CC[B*3+2]);   // arrière (z-)
+  }
+
+  /* ---------------------------------------------------------------------
+     6. Décor — une pièce claire ouverte sur le jardin
+     --------------------------------------------------------------------- */
+  function decorAleatoire() {
+    var teinteMur = tirer(-8, 8);
+    return {
+      // la pièce : 4,20 m de large, 3,10 m de profondeur, 2,35 m de haut
+      x0: -2.10, x1: 2.10, z0: -0.40, z1: 2.70, hMur: 2.35,
+      // grande fenêtre percée dans le mur du fond
+      fenetre: { x0: -1.25, x1: 1.25, y0: 0.30, y1: 1.35 },
+      meubles: [
+        { type: 'etagere', x: -1.80, z: 2.44, l: 0.24, h: 1.05, p: 0.20, teinte: teinteMur },
+        { type: 'coussin', x: 1.50, z: 2.32, l: 0.40, h: 0.15, p: 0.32, teinte: teinteMur },
+        { type: 'table',   x: 1.64, z: 1.28, l: 0.32, h: 0.42, p: 0.28, teinte: teinteMur }
+      ],
+      tapis: { x: 0, z: 1.52, l: 0.86, p: 0.56, teinte: teinteMur * 0.6 },
+      paillasson: { x: -1.26, z: 0.80, l: 0.30, p: 0.24 },
+      arbres: [
+        { x: -0.80, z: 4.40, h: 1.25, r: 0.44 },
+        { x: 0.95, z: 5.70, h: 1.45, r: 0.50 }
+      ]
+    };
+  }
+
+  // Le jardin : de l'herbe, une haie au fond, deux arbres bien posés au sol.
+  function dessinerJardin(d) {
+    var bandes = [[2.58, 4.4], [4.4, 6.6], [6.6, 9.4], [9.4, 15]];
+    for (var i = 0; i < bandes.length; i++) {
+      var a = bandes[i][0], b = bandes[i][1];
+      quad(i % 2 ? HERBE_FONCE : HERBE, true, -8, 0, a, 8, 0, a, 8, 0, b, -8, 0, b);
+    }
+    // haie lointaine : elle ferme l'horizon juste sous le ciel
+    quad(FEUILLAGE, true, -8, 0, 9.6, 8, 0, 9.6, 8, 1.05, 9.6, -8, 1.05, 9.6);
+    for (var j = 0; j < d.arbres.length; j++) {
+      var t = d.arbres[j];
+      boite(t.x, t.h * 0.42, t.z, 0.06, t.h * 0.42, 0.06, TRONC, 0, 0);
+      // houppier : un cône à six faces, ça se lit « arbre » immédiatement
+      tronc(t.x, t.h * 0.52, t.z, 0.4 + j, -Math.PI / 2, [
+        [0, t.r, t.r],
+        [t.h * 0.28, t.r * 0.66, t.r * 0.66],
+        [t.h * 0.54, t.r * 0.06, t.r * 0.06]
+      ], FEUILLAGE, FEUILLAGE, null, 6);
+    }
+  }
+
+  // Les murs : un fond percé d'une grande fenêtre, deux côtés, des plinthes.
+  function dessinerMurs(d) {
+    var x0 = d.x0, x1 = d.x1, z0 = d.z0, z1 = d.z1, h = d.hMur;
+    var f = d.fenetre;
+    // mur du fond autour de la baie (4 quadrilatères)
+    quad(MUR, true, x0, 0, z1, f.x0, 0, z1, f.x0, h, z1, x0, h, z1);
+    quad(MUR, true, f.x1, 0, z1, x1, 0, z1, x1, h, z1, f.x1, h, z1);
+    quad(MUR, true, f.x0, 0, z1, f.x1, 0, z1, f.x1, f.y0, z1, f.x0, f.y0, z1);
+    quad(MUR, true, f.x0, f.y1, z1, f.x1, f.y1, z1, f.x1, h, z1, f.x0, h, z1);
+    // murs latéraux
+    quad(MUR, true, x0, 0, z0, x0, 0, z1, x0, h, z1, x0, h, z0);
+    quad(MUR, true, x1, 0, z0, x1, 0, z1, x1, h, z1, x1, h, z0);
+    // plinthes : elles « posent » les murs sur le parquet
+    var hp = 0.10, ep = 0.022;
+    boite((x0 + x1) * 0.5, hp * 0.5, z1 - ep, (x1 - x0) * 0.5, hp * 0.5, ep, BLANC, 0, 0);
+    boite(x0 + ep, hp * 0.5, (z0 + z1) * 0.5, ep, hp * 0.5, (z1 - z0) * 0.5, BLANC, 0, 0);
+    boite(x1 - ep, hp * 0.5, (z0 + z1) * 0.5, ep, hp * 0.5, (z1 - z0) * 0.5, BLANC, 0, 0);
+    // menuiserie de la fenêtre : appui, linteau, deux montants, un croisillon
+    var fz = z1 - 0.03, cxw = (f.x0 + f.x1) * 0.5, cyw = (f.y0 + f.y1) * 0.5;
+    var mw = 0.05, mx = (f.x1 - f.x0) * 0.5, my = (f.y1 - f.y0) * 0.5;
+    boite(cxw, f.y0, fz, mx + mw, mw * 0.65, 0.055, BLANC, 0, 0);          // appui
+    boite(cxw, f.y1, fz, mx + mw, mw * 0.55, 0.045, BLANC, 0, 0);          // linteau
+    boite(f.x0, cyw, fz, mw * 0.6, my, 0.045, BLANC, 0, 0);                // montant gauche
+    boite(f.x1, cyw, fz, mw * 0.6, my, 0.045, BLANC, 0, 0);                // montant droit
+    boite(cxw, cyw, fz, mw * 0.42, my, 0.035, BLANC, 0, 0);                // croisillon
+  }
+
+  // Le parquet : des lames alternées. Chaque lame a une profondeur courte,
+  // donc le tri du peintre reste juste.
+  function dessinerSol(d) {
+    var x0 = d.x0, x1 = d.x1, z0 = d.z0, z1 = d.z1;
+    var nz = 9, nx = 3;
+    var dz = (z1 - z0) / nz, dx = (x1 - x0) / nx;
+    for (var i = 0; i < nz; i++) {
+      var za = z0 + i * dz, zb = za + dz;
+      for (var j = 0; j < nx; j++) {
+        var xa = x0 + j * dx, xb = xa + dx;
+        quad(((i + j) & 1) ? SOL : SOL_CLAIR, true,
+             xa, 0, za, xa, 0, zb, xb, 0, zb, xb, 0, za);
+      }
+    }
+  }
+
+  // Les tapis : le grand, au centre, et le panier à prises, bien lisible.
+  function dessinerTapis(d) {
+    var tp = d.tapis;
+    quad(BOIS_FONCE, true, tp.x - tp.l * 1.06, 0.006, tp.z - tp.p * 1.10,
+         tp.x - tp.l * 1.06, 0.006, tp.z + tp.p * 1.10,
+         tp.x + tp.l * 1.06, 0.006, tp.z + tp.p * 1.10,
+         tp.x + tp.l * 1.06, 0.006, tp.z - tp.p * 1.10);          // frange sombre
+    quad(TAPIS, true, tp.x - tp.l, 0.010, tp.z - tp.p,
+         tp.x - tp.l, 0.010, tp.z + tp.p,
+         tp.x + tp.l, 0.010, tp.z + tp.p,
+         tp.x + tp.l, 0.010, tp.z - tp.p);
+    quad(TISSU, true, tp.x - tp.l * 0.62, 0.013, tp.z - tp.p * 0.58,
+         tp.x - tp.l * 0.62, 0.013, tp.z + tp.p * 0.58,
+         tp.x + tp.l * 0.62, 0.013, tp.z + tp.p * 0.58,
+         tp.x + tp.l * 0.62, 0.013, tp.z - tp.p * 0.58);
+
+    // le panier : c'est le point de lecture du score, il doit sauter aux yeux
+    var pa = d.paillasson;
+    quad(BOIS_FONCE, true, pa.x - pa.l * 1.14, 0.008, pa.z - pa.p * 1.14,
+         pa.x - pa.l * 1.14, 0.008, pa.z + pa.p * 1.14,
+         pa.x + pa.l * 1.14, 0.008, pa.z + pa.p * 1.14,
+         pa.x + pa.l * 1.14, 0.008, pa.z - pa.p * 1.14);
+    quad(TAPIS, true, pa.x - pa.l, 0.016, pa.z - pa.p,
+         pa.x - pa.l, 0.016, pa.z + pa.p,
+         pa.x + pa.l, 0.016, pa.z + pa.p,
+         pa.x + pa.l, 0.016, pa.z - pa.p);
+    quad(OR, true, pa.x - pa.l * 0.5, 0.019, pa.z - pa.p * 0.5,
+         pa.x - pa.l * 0.5, 0.019, pa.z + pa.p * 0.5,
+         pa.x + pa.l * 0.5, 0.019, pa.z + pa.p * 0.5,
+         pa.x + pa.l * 0.5, 0.019, pa.z - pa.p * 0.5);
+    // deux bords relevés : ça fait panier et non carpette
+    boite(pa.x, 0.022, pa.z - pa.p, pa.l * 1.14, 0.022, 0.022, BOIS_FONCE, 0, 0);
+    boite(pa.x, 0.022, pa.z + pa.p, pa.l * 1.14, 0.022, 0.022, BOIS_FONCE, 0, 0);
+  }
+
+  // Ombres portées : la lumière vient de la fenêtre, donc l'ombre tombe vers
+  // la caméra et dépasse un peu de l'objet — sinon elle est invisible.
+  function dessinerOmbres(d, chat, balle) {
+    var i, m = d.meubles;
+    for (i = 0; i < m.length; i++) {
+      ombre(m[i].x - 0.03, m[i].z - 0.06, m[i].l * 1.3 + 0.05, m[i].p * 1.3 + 0.05, 0.34, 0);
+    }
+    var k = 1 / (1 + chat.y * 2.2);
+    ombre(chat.x - 0.02, chat.z - 0.07 * k, 0.165 * k, 0.34 * k, 0.34 * k, chat.dir);
+    ombre(balle.x - 0.02, balle.z - 0.03, 0.115, 0.115, 0.30, 0);
+  }
+
+  function dessinerMeubles(d) {
+    var m = d.meubles, i, o;
+    for (i = 0; i < m.length; i++) {
+      o = m[i];
+      if (o.type === 'coussin') {
+        boite(o.x, o.h * 0.5, o.z, o.l, o.h * 0.5, o.p, TISSU, 0.10, 0);
+        boite(o.x, o.h * 0.94, o.z, o.l * 0.9, o.h * 0.14, o.p * 0.9, TAPIS, 0.10, 0);
+      } else if (o.type === 'table') {
+        boite(o.x, o.h, o.z, o.l, 0.032, o.p, BOIS_FONCE, 0, 0);            // plateau
+        boite(o.x, o.h * 0.5, o.z - o.p * 0.78, o.l * 0.86, o.h * 0.5, 0.028, BOIS_FONCE, 0, 0);
+        boite(o.x, o.h * 0.5, o.z + o.p * 0.78, o.l * 0.86, o.h * 0.5, 0.028, BOIS_FONCE, 0, 0);
+        boite(o.x, o.h + 0.055, o.z, 0.045, 0.023, 0.045, BLANC, 0.3, 0);   // une tasse
+      } else if (o.type === 'etagere') {
+        boite(o.x, o.h * 0.5, o.z, o.l, o.h * 0.5, o.p, BOIS_FONCE, 0, 0);
+        // tablettes et livres côté caméra : on lit l'étagère de face
+        var fz2 = o.z - o.p * 1.02;
+        boite(o.x, o.h * 0.34, fz2, o.l * 1.06, 0.018, 0.022, BOIS_FONCE, 0, 0);
+        boite(o.x, o.h * 0.66, fz2, o.l * 1.06, 0.018, 0.022, BOIS_FONCE, 0, 0);
+        boite(o.x, o.h * 0.90, fz2, o.l * 1.06, 0.014, 0.022, BOIS_FONCE, 0, 0);
+        boite(o.x - o.l * 0.55, o.h * 0.44, fz2 - 0.01, 0.030, 0.075, 0.030, TAPIS, 0, 0);
+        boite(o.x - o.l * 0.20, o.h * 0.46, fz2 - 0.01, 0.026, 0.092, 0.028, TISSU, 0, 0);
+        boite(o.x + o.l * 0.35, o.h * 0.78, fz2 - 0.01, 0.030, 0.070, 0.030, OR, 0, 0);
+      }
+    }
+  }
+
+
+  /* ---------------------------------------------------------------------
+     7. Le chat : modèle low-poly + animation procédurale
+     --------------------------------------------------------------------- */
+  function dessinerChat(c) {
+    var g = c.genome;
+    var ech = 1.0 + g.taille * 0.35;           // un gros chat est visiblement plus gros
+    var dir = c.dir, y = c.y;
+    var c0 = Math.cos(dir), s0 = Math.sin(dir);
+    var pitch = -(c.tangage || 0);             // tangage : le nez se lève pendant le saut
+    var cp = Math.cos(pitch), sp = Math.sin(pitch);
+    var motif = g.motif, i, lx, lz;
+
+    /* ---- corps : ellipsoïde allongé à facettes, cinq anneaux ---------- */
+    var corpsY = y + 0.235 * ech;
+    var anneauxCorps = [
+      [-0.255 * ech, 0.044 * ech, 0.042 * ech],   // arrière, là où part la queue
+      [-0.165 * ech, 0.086 * ech, 0.080 * ech],
+      [-0.040 * ech, 0.098 * ech, 0.090 * ech],   // ventre, le plus large
+      [ 0.095 * ech, 0.094 * ech, 0.086 * ech],
+      [ 0.215 * ech, 0.070 * ech, 0.070 * ech]    // épaules
+    ];
+    // la robe du génome se lit sur les facettes du corps, sans polygone de plus
+    var masque = null;
+    if (motif === 'rayures') {
+      masque = function (b) { return b === 1 || b === 3; };
+    } else if (motif === 'taches') {
+      masque = function (b, k) {
+        return (b === 0 && k === 1) || (b === 1 && k === 0) ||
+               (b === 2 && k === 5) || (b === 3 && k === 1);
+      };
+    }
+    tronc(c.x, corpsY, c.z, dir, pitch, anneauxCorps, ROBE, MOTIF, masque, 6);
+
+    /* ---- tête : une boule facettée plus grosse que le corps ----------- */
+    var lhy = 0.160 * ech, lhz = 0.255 * ech;         // centre de la tête, repère du corps
+    var hy2 = lhy * cp - lhz * sp, hz2 = lhy * sp + lhz * cp;
+    var hx0 = c.x + hz2 * s0;
+    var hy0 = corpsY + hy2 + Math.sin(c.temps * 1.7) * 0.005 * ech;
+    var hz0 = c.z + hz2 * c0;
+    var anneauxTete = [
+      [-0.098 * ech, 0.066 * ech, 0.062 * ech],
+      [ 0.000,       0.112 * ech, 0.104 * ech],
+      [ 0.092 * ech, 0.066 * ech, 0.062 * ech]
+    ];
+    tronc(hx0, hy0, hz0, dir, pitch, anneauxTete, ROBE, MOTIF, null, 6);
+
+    /* ---- oreilles : deux pyramides à base triangulaire, bien pointues -- */
+    for (i = 0; i < 2; i++) {
+      var sg = i ? 1 : -1;
+      var ox = sg * 0.064 * ech;
+      loc(ox - 0.052 * ech, 0.072 * ech, 0.048 * ech, hx0, hy0, hz0, c0, s0, cp, sp, 0);
+      loc(ox + 0.052 * ech, 0.072 * ech, 0.048 * ech, hx0, hy0, hz0, c0, s0, cp, sp, 1);
+      loc(ox + sg * 0.010 * ech, 0.070 * ech, -0.062 * ech, hx0, hy0, hz0, c0, s0, cp, sp, 2);
+      loc(ox + sg * 0.030 * ech, 0.185 * ech, -0.008 * ech, hx0, hy0, hz0, c0, s0, cp, sp, 3);
+      faceRT(ROBE, 0, 1, 3, -1);      // face avant
+      faceRT(ROBE, 1, 2, 3, -1);      // face extérieure
+      faceRT(ROBE, 2, 0, 3, -1);      // face intérieure
+      faceRT(MOTIF, 0, 2, 1, -1);     // base sombre, vue de dessus
+    }
+
+    /* ---- yeux noirs, museau clair, truffe : le visage ------------------ */
+    // surface de la tête : z d'un point (lx, ly) de la sphère facettée
+    function zTete(u, v) {
+      var a = u / (0.112 * ech), b = v / (0.104 * ech);
+      var q = 1 - a * a - b * b;
+      return (q > 0 ? 0.098 * Math.sqrt(q) : 0.030) * ech;
+    }
+    for (i = 0; i < 2; i++) {                       // les deux yeux, bien noirs
+      var sx = i ? 1 : -1;
+      var x1 = sx * 0.018, x2 = sx * 0.064;
+      loc(x1, 0.064, zTete(x1, 0.064) + 0.005, hx0, hy0, hz0, c0, s0, cp, sp, 0);
+      loc(x1, 0.020, zTete(x1, 0.020) + 0.005, hx0, hy0, hz0, c0, s0, cp, sp, 1);
+      loc(x2, 0.020, zTete(x2, 0.020) + 0.005, hx0, hy0, hz0, c0, s0, cp, sp, 2);
+      loc(x2, 0.064, zTete(x2, 0.064) + 0.005, hx0, hy0, hz0, c0, s0, cp, sp, 3);
+      faceRT(NOIR, 0, 1, 2, 3);
+    }
+    // museau : un petit volume clair qui sort du visage
+    loc(0, -0.048, 0.072, hx0, hy0, hz0, c0, s0, cp, sp, 0);
+    boite(RT[0], RT[1], RT[2], 0.036 * ech, 0.024 * ech, 0.028 * ech, BLANC, dir, pitch);
+    // truffe : un petit cube noir au bout du museau
+    loc(0, -0.032, 0.096, hx0, hy0, hz0, c0, s0, cp, sp, 0);
+    boite(RT[0], RT[1], RT[2], 0.012 * ech, 0.009 * ech, 0.007 * ech, NOIR, dir, pitch);
+
+    /* ---- pattes : quatre colonnes sombres, avec une phase de marche ---- */
+    var pattes = [[-0.062, 0.150], [0.062, 0.150], [-0.062, -0.165], [0.062, -0.165]];
+    for (i = 0; i < 4; i++) {
+      lx = pattes[i][0] * ech;
+      lz = pattes[i][1] * ech;
+      var bal = c.marche ? Math.sin(c.phase + ((i === 0 || i === 3) ? 0 : Math.PI)) * 0.030 * ech : 0;
+      boite(c.x + c0 * lx + s0 * (lz + bal), y + 0.0925 * ech, c.z - s0 * lx + c0 * (lz + bal),
+            0.032 * ech, 0.0925 * ech, 0.032 * ech, MOTIF, dir, 0);
+    }
+
+    /* ---- queue : trois segments qui montent et se balancent ------------ */
+    var qp = [[0.215, 0.250], [0.330, 0.355], [0.415, 0.500], [0.400, 0.625]];
+    var qr = [0.031, 0.026, 0.020];
+    for (i = 0; i < 3; i++) {
+      var dBack = qp[i + 1][0] - qp[i][0], dUp = qp[i + 1][1] - qp[i][1];
+      var len = Math.hypot(dBack, dUp);
+      var ond = Math.sin(c.temps * 2.1 - i * 0.7) * 0.030 * (i + 1);
+      var bc = (qp[i][0] + qp[i + 1][0]) * 0.5, uc = (qp[i][1] + qp[i + 1][1]) * 0.5;
+      boite(c.x - s0 * bc * ech + c0 * ond, y + uc * ech, c.z - c0 * bc * ech - s0 * ond,
+            qr[i] * ech, qr[i] * ech, len * 0.5 * ech, ROBE, dir + Math.PI, Math.atan2(-dUp, dBack));
+    }
+
+    /* ---- la proie dans la gueule -------------------------------------- */
+    if (c.prise) {
+      loc(0, -0.040, 0.115, hx0, hy0, hz0, c0, s0, cp, sp, 0);
+      boite(RT[0], RT[1], RT[2], 0.042 * ech, 0.034 * ech, 0.055 * ech,
+            c.prise === 'luciole' ? OR : MOTIF, dir, 0);
+    }
+  }
+
+  function dessinerCreature(cr, t) {
+    if (cr.type === 'souris') {
+      boite(cr.x, cr.y + 0.048, cr.z, 0.07, 0.05, 0.095, MOTIF, cr.dir, 0);
+      boite(cr.x + Math.sin(cr.dir) * 0.095, cr.y + 0.062, cr.z + Math.cos(cr.dir) * 0.095,
+            0.05, 0.045, 0.05, MOTIF, cr.dir, 0);
+      quad(TISSU, true, cr.x - 0.03, cr.y + 0.1, cr.z - 0.03, cr.x - 0.03, cr.y + 0.1, cr.z + 0.03,
+           cr.x + 0.03, cr.y + 0.1, cr.z + 0.03, cr.x + 0.03, cr.y + 0.1, cr.z - 0.03);
+    } else if (cr.type === 'luciole') {
+      var puls = 0.55 + 0.45 * Math.sin(t * 6 + cr.ph);
+      quad(OR, true, cr.x - 0.05, cr.y + 0.05, cr.z, cr.x, cr.y - 0.05, cr.z,
+           cr.x + 0.05, cr.y + 0.05, cr.z, cr.x, cr.y + 0.14, cr.z);
+      quad(OR, true, cr.x, cr.y - 0.05, cr.z - 0.05, cr.x, cr.y + 0.05, cr.z,
+           cr.x, cr.y + 0.05, cr.z + 0.05, cr.x, cr.y + 0.14, cr.z);
+      cr.lueur = puls;
+    } else {
+      // mouche / papillon : un corps et deux ailes qui battent
+      var bat = Math.sin(t * 22 + cr.ph) * 0.035;
+      boite(cr.x, cr.y, cr.z, 0.028, 0.024, 0.048, MOTIF, cr.dir, 0);
+      quad(cr.type === 'papillon' ? OR : TISSU, true,
+           cr.x, cr.y + 0.018, cr.z - 0.03,
+           cr.x - 0.075, cr.y + 0.018 + bat, cr.z + 0.03,
+           cr.x - 0.095, cr.y + 0.018 + bat, cr.z - 0.045,
+           cr.x, cr.y + 0.018, cr.z + 0.06);
+      quad(cr.type === 'papillon' ? OR : TISSU, true,
+           cr.x, cr.y + 0.018, cr.z - 0.03,
+           cr.x + 0.075, cr.y + 0.018 + bat, cr.z + 0.03,
+           cr.x + 0.095, cr.y + 0.018 + bat, cr.z - 0.045,
+           cr.x, cr.y + 0.018, cr.z + 0.06);
+    }
+  }
+
+  /* ---------------------------------------------------------------------
+     7 bis. Outils de rendu : calques, couleurs, bandeau du HUD
+     --------------------------------------------------------------------- */
+
+  // Peint les faces d'une plage de calques, du plus loin au plus proche.
+  function dessinerCalques(ctx, de, a) {
+    for (var cal = de; cal < a; cal++) {
+      var deb = cal === 0 ? 0 : bornesCalque[cal - 1];
+      var fin = bornesCalque[cal];
+      if (fin <= deb) continue;
+      ORDRE.length = 0;
+      for (var q = deb; q < fin; q++) ORDRE.push(q);
+      ORDRE.sort(function (x, y) { return POOLF[y].z - POOLF[x].z; });
+      for (var o = 0; o < ORDRE.length; o++) {
+        var f = POOLF[ORDRE[o]];
+        ctx.beginPath();
+        ctx.moveTo(f.px[0], f.py[0]);
+        for (var v = 1; v < f.n; v++) ctx.lineTo(f.px[v], f.py[v]);
+        ctx.closePath();
+        ctx.fillStyle = couleur(f.c, f.s, f.f);
+        if (f.a !== 1) {
+          ctx.globalAlpha = f.a;
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        } else {
+          ctx.fill();
+        }
+      }
+    }
+  }
+
+  function melangeCouleur(a, b, t) {
+    t = borne(t, 0, 1);
+    return [melange(a[0], b[0], t), melange(a[1], b[1], t), melange(a[2], b[2], t)];
+  }
+  function rgbTexte(c) {
+    return 'rgb(' + (borne(c[0], 0, 255) | 0) + ',' + (borne(c[1], 0, 255) | 0) +
+           ',' + (borne(c[2], 0, 255) | 0) + ')';
+  }
+
+  // Rectangle à coins arrondis, sans dépendre de ctx.roundRect.
+  function panneauArrondi(ctx, x, y, w, h, r) {
+    var rr = Math.min(r, Math.min(w, h) * 0.5);
+    ctx.beginPath();
+    if (ctx.arcTo) {
+      ctx.moveTo(x + rr, y);
+      ctx.arcTo(x + w, y, x + w, y + h, rr);
+      ctx.arcTo(x + w, y + h, x, y + h, rr);
+      ctx.arcTo(x, y + h, x, y, rr);
+      ctx.arcTo(x, y, x + w, y, rr);
+    } else {
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + w, y);
+      ctx.lineTo(x + w, y + h);
+      ctx.lineTo(x, y + h);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  /* ---------------------------------------------------------------------
+     8. Le moteur : état de jeu, IA du chat, boucle
+     --------------------------------------------------------------------- */
+  var TYPES = {
+    mouche:   { pts: 1, y: [0.16, 0.5],  vie: [7, 13] },
+    souris:   { pts: 3, y: [0.03, 0.05], vie: [9, 16] },
+    papillon: { pts: 4, y: [0.3, 0.72],  vie: [8, 14] },
+    luciole:  { pts: 5, y: [0.26, 0.62], vie: [10, 18] }
+  };
+  var NOMS_PLURIEL = { mouche: 'mouches', souris: 'souris', papillon: 'papillons', luciole: 'lucioles' };
+
+  function creerMoteur(etatEntree) {
+    var etat = etatAssaini(etatEntree);
+    var decor = decorAleatoire();
+
+    var M = {
+      etat: etat,
+      decor: decor,
+      temps: 0,
+      jour: 1,                 // 1 = plein jour, 0 = pleine nuit
+      palierJour: -1,
+      creatures: [],
+      spawnT: 0.6,
+      doree: null,             // cible dorée (tap = +1 multiplicateur permanent)
+      doreeT: tirer(40, 90),
+      particules: [],
+      trophees: [],
+      cibles: [],              // zones tactiles de l'image courante
+      choix: null,             // chatons proposés
+      resume: null,            // résumé de gain hors écran
+      chat: null,
+      balle: { x: 1.15, z: 0.72, vx: 0, vz: 0, roule: 0 },
+      chatonDiffere: false,    // naissance à déclencher après le résumé d'absence
+      fr: 0,                   // frénésie restante
+      boite: 0,                // rendement x2 restant (caresse)
+      message: null
+    };
+
+    function nouveauChat(g) {
+      return {
+        genome: g, x: 0, z: 1.4, y: 0, dir: 2.45, tangage: 0,
+        etat: 'guette', repos: 0, temps: 0, phase: 0, marche: false,
+        cible: null, prise: null, saut: 0, sautDur: 0.45,
+        depart: null, arrive: null, portee: 0, sommeil: 0,
+        humeur: 0.5, caresses: 0
+      };
+    }
+    M.chat = nouveauChat(etat.genome);
+
+    /* ---- outils internes --------------------------------------------- */
+    function naissanceChaton() {
+      var base = etat.genome;
+      var cands = [chaton(base), chaton(base), chaton(base)];
+      // un des trois est un peu plus « extrême » : ça donne un vrai choix
+      var idx = (Math.random() * 3) | 0;
+      cands[idx].agilite = borne(cands[idx].agilite + 0.18, 0, 1);
+      cands[idx].paresse = borne(cands[idx].paresse - 0.14, 0, 1);
+      // un choix n'en est un que si les trois se distinguent : on garantit au
+      // moins deux tempéraments différents et trois robes séparables à l'œil
+      if (cands[1].temperament === cands[0].temperament && cands[2].temperament === cands[0].temperament) {
+        var autres = [];
+        for (var t = 0; t < TEMPERAMENTS.length; t++) {
+          if (TEMPERAMENTS[t] !== cands[0].temperament) autres.push(TEMPERAMENTS[t]);
+        }
+        cands[1].temperament = autres[(Math.random() * autres.length) | 0];
+        cands[2].temperament = autres[(Math.random() * autres.length) | 0];
+        if (cands[2].temperament === cands[1].temperament) {
+          cands[2].temperament = autres[(autres.indexOf(cands[1].temperament) + 1) % autres.length];
+        }
+      }
+      var vues = [cands[0].teinte];
+      for (var i = 1; i < 3; i++) {
+        var essais = 0;
+        while (essais < 10 && ecartTeinte(vues, cands[i].teinte) < 48) {
+          cands[i].teinte = (cands[i].teinte + 53) % 360;
+          essais++;
+        }
+        vues.push(cands[i].teinte);
+      }
+      M.choix = cands;
+    }
+
+    function ecartTeinte(liste, h) {
+      var mini = 999;
+      for (var i = 0; i < liste.length; i++) {
+        var d = Math.abs((((liste[i] - h) % 360) + 360) % 360);
+        if (d > 180) d = 360 - d;
+        if (d < mini) mini = d;
+      }
+      return mini;
+    }
+
+    function changerChaton(i) {
+      if (!M.choix || !M.choix[i]) return;
+      var g = M.choix[i];
+      // le chat précédent rejoint la lignée
+      etat.lignee.unshift({ genome: etat.genome, score: Math.floor(etat.scoreSession), generation: etat.generation });
+      if (etat.lignee.length > 12) etat.lignee.length = 12;
+      etat.highScore = Math.max(etat.highScore, Math.floor(etat.scoreSession));
+      etat.genome = g;
+      etat.generation += 1;
+      etat.scoreSession = 0;
+      etat.nbChatons += 1;
+      etat.prochainPalier = Math.round(etat.prochainPalier * 1.55);
+      etat.stats.sessions += 1;
+      M.chat = nouveauChat(g);
+      M.choix = null;
+      M.palierJour = -1;              // la robe change : on refait la palette
+      M.trophees.length = 0;
+      M.message = { texte: 'génération ' + etat.generation, t: 3 };
+    }
+
+    function pointsPrise(type) {
+      var g = etat.genome;
+      var base = TYPES[type] ? TYPES[type].pts : 1;
+      var bonusParesse = 1 + g.paresse * 0.8;
+      var bonusTaille = 0.85 + g.taille * 0.35;
+      var bonusTemp = g.temperament === 'glouton' ? 1.3 : 1;
+      var points = base * bonusParesse * bonusTaille * bonusTemp * etat.multiplicateur;
+      if (M.boite > 0) points *= 2;
+      if (M.fr > 0) points *= 2;
+      return points;
+    }
+
+    function ajouterPoints(p) {
+      if (!isFinite(p) || p <= 0) return;
+      p = Math.floor(p);
+      etat.scoreSession += p;
+      etat.scoreTotal += p;
+      if (etat.scoreSession > etat.highScore) etat.highScore = etat.scoreSession;
+      if (!M.choix && !M.resume && etat.scoreSession >= etat.prochainPalier) naissanceChaton();
+    }
+
+    function particule(x, y, texte, couleur) {
+      if (M.particules.length > 26) return;
+      M.particules.push({ x: x, y: y, texte: texte, t: 1.2, coul: couleur || '#fff' });
+    }
+
+    function ajouterCreature() {
+      var type;
+      if (M.jour < 0.35) type = Math.random() < 0.7 ? 'luciole' : 'souris';
+      else type = choisir(['mouche', 'mouche', 'souris', 'papillon']);
+      var t = TYPES[type];
+      M.creatures.push({
+        type: type,
+        x: tirer(-1.5, 1.5),
+        z: tirer(0.55, 2.3),
+        y: tirer(t.y[0], t.y[1]),
+        vx: tirer(-0.3, 0.3), vy: tirer(-0.1, 0.1), vz: tirer(-0.3, 0.3),
+        dir: tirer(0, 6.28), ph: tirer(0, 6.28),
+        vie: tirer(t.vie[0], t.vie[1]),
+        lueur: 1
+      });
+      if (M.creatures.length > 6) M.creatures.shift();
+    }
+
+    function majCreatures(dt) {
+      var i, cr;
+      for (i = M.creatures.length - 1; i >= 0; i--) {
+        cr = M.creatures[i];
+        cr.vie -= dt;
+        if (cr.vie <= 0) { M.creatures.splice(i, 1); continue; }
+        cr.x += cr.vx * dt; cr.y += cr.vy * dt; cr.z += cr.vz * dt;
+        // errances : petits coups de direction de temps en temps
+        if (Math.random() < dt * 0.9) {
+          cr.vx = borne(cr.vx + tirer(-0.25, 0.25), -0.42, 0.42);
+          cr.vz = borne(cr.vz + tirer(-0.25, 0.25), -0.42, 0.42);
+          cr.vy = borne(cr.vy + tirer(-0.12, 0.12), -0.18, 0.18);
+        }
+        var lim = TYPES[cr.type].y;
+        if (cr.x < -1.32 || cr.x > 1.32) { cr.vx = -cr.vx; cr.x = borne(cr.x, -1.32, 1.32); }
+        if (cr.z < 0.45 || cr.z > 2.4) { cr.vz = -cr.vz; cr.z = borne(cr.z, 0.45, 2.4); }
+        if (cr.y < lim[0] || cr.y > lim[1]) { cr.vy = -cr.vy; cr.y = borne(cr.y, lim[0], lim[1]); }
+        if (cr.vx || cr.vz) cr.dir = Math.atan2(cr.vx, cr.vz);
+      }
+    }
+
+    /* ---- IA du chat --------------------------------------------------- */
+    function dureeGuet() {
+      var g = etat.genome;
+      var base = 0.7 + g.paresse * 1.9 + (1 - g.curiosite) * 0.9;
+      if (g.temperament === 'reveur') base *= 1.35;
+      if (g.temperament === 'chasseur') base *= 0.6;
+      if (M.boite > 0) base *= 0.6;
+      return base;
+    }
+    function porteeSaut() {
+      return 0.26 + etat.genome.agilite * 0.42;
+    }
+    function vitesseChat() {
+      var v = 0.42 + etat.genome.agilite * 0.5;
+      if (etat.genome.temperament === 'chasseur') v *= 1.2;
+      if (M.fr > 0) v *= 1.35;
+      return v;
+    }
+    function tournerVers(c, cible, dt) {
+      var d = cible - c.dir;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      c.dir += d * Math.min(1, dt * 7);
+    }
+
+    function choisirCible(c) {
+      var meilleur = null, mdist = 99, i, cr;
+      for (i = 0; i < M.creatures.length; i++) {
+        cr = M.creatures[i];
+        // les lucioles exigent de l'agilité : un chat lourd les ignore
+        if (cr.type === 'luciole' && etat.genome.agilite < 0.42) continue;
+        if (cr.type === 'papillon' && etat.genome.agilite < 0.3) continue;
+        var d = Math.hypot(cr.x - c.x, cr.z - c.z);
+        if (d < mdist) { mdist = d; meilleur = cr; }
+      }
+      if (meilleur) {
+        c.cible = meilleur;
+        c.etat = 'approche';
+      } else {
+        c.repos = 0;
+        c.etat = 'guette';
+      }
+    }
+
+    function resoudreSaut(c) {
+      var cr = c.cible;
+      var g = etat.genome;
+      if (!cr || M.creatures.indexOf(cr) < 0) { c.cible = null; c.etat = 'guette'; c.repos = 0; return; }
+      var p = 0.45 + 0.55 * g.agilite - 0.35 * g.paresse;
+      if (cr.type === 'luciole') p *= 0.4 + g.agilite * 1.2;
+      if (cr.type === 'mouche') p *= 1.15;
+      if (cr.type === 'souris') p *= 1 + g.paresse * 0.15;
+      if (g.temperament === 'chasseur') p += 0.12;
+      if (g.temperament === 'reveur') p -= 0.08;
+      p = borne(p, 0.12, 0.96);
+      if (Math.random() < p) {
+        c.prise = cr.type;
+        M.creatures.splice(M.creatures.indexOf(cr), 1);
+        etat.stats.prises += 1;
+        c.etat = 'rapporte';
+        c.cible = null;
+        var sx = CX + (c.x * 60), sy = CY - 10;
+        particule(sx, sy, '!', '#fff');
+      } else {
+        // raté : la proie file, le chat repart en guet, un peu dépité
+        cr.vx = tirer(-0.6, 0.6); cr.vz = tirer(-0.6, 0.6);
+        cr.vie = Math.max(cr.vie, 3);
+        c.cible = null;
+        c.etat = 'guette';
+        c.repos = -0.5;   // petite pause de frustration
+      }
+    }
+
+    function etapeChat(dt) {
+      var c = M.chat;
+      var g = etat.genome;
+      c.temps += dt;
+      c.repos += dt;
+
+      // variantes visibles du tempérament
+      var boost = M.boite > 0;
+
+      if (c.etat === 'dort') {
+        c.sommeil -= dt;
+        if (c.sommeil <= 0) { c.etat = 'guette'; c.repos = 0; }
+        return;
+      }
+
+      if (c.etat === 'joue') {
+        // poursuite de la balle
+        var dxb = M.balle.x - c.x, dzb = M.balle.z - c.z;
+        var db = Math.hypot(dxb, dzb);
+        tournerVers(c, Math.atan2(dxb, dzb), dt);
+        c.marche = true;
+        c.phase += dt * 9;
+        if (db > 0.16) {
+          c.x += Math.sin(c.dir) * vitesseChat() * 1.1 * dt;
+          c.z += Math.cos(c.dir) * vitesseChat() * 1.1 * dt;
+        } else {
+          // attrapée : frénésie
+          M.fr = 10;
+          M.balle.roule = 0;
+          c.etat = 'guette'; c.repos = 0;
+          particule(c.x * 60 + CX, CY - 20, 'FRÉNÉSIE', '#ffd452');
+        }
+        return;
+      }
+
+      if (c.etat === 'guette') {
+        c.marche = false;
+        c.tangage *= 0.85;
+        if (M.fr > 0) c.repos += dt;      // sous frénésie, il repère plus vite
+        if (c.repos >= dureeGuet()) {
+          choisirCible(c);
+          c.repos = 0;
+        }
+        return;
+      }
+
+      if (c.etat === 'approche') {
+        var cr = c.cible;
+        if (!cr || M.creatures.indexOf(cr) < 0) { c.cible = null; c.etat = 'guette'; c.repos = 0; return; }
+        var dx = cr.x - c.x, dz = cr.z - c.z;
+        var d = Math.hypot(dx, dz);
+        tournerVers(c, Math.atan2(dx, dz), dt);
+        c.marche = true;
+        c.phase += dt * 10;
+        var portee = porteeSaut();
+        if (d <= portee) {
+          // saut
+          c.etat = 'saut';
+          c.saut = 0;
+          c.sautDur = 0.38 + g.agilite * 0.2;
+          c.depart = { x: c.x, z: c.z };
+          var cap = Math.min(d, portee);
+          c.arrive = { x: c.x + Math.sin(c.dir) * cap, z: c.z + Math.cos(c.dir) * cap };
+        } else {
+          c.x += Math.sin(c.dir) * vitesseChat() * dt;
+          c.z += Math.cos(c.dir) * vitesseChat() * dt;
+        }
+        c.x = borne(c.x, -1.34, 1.34); c.z = borne(c.z, 0.52, 2.18);
+        return;
+      }
+
+      if (c.etat === 'saut') {
+        c.saut += dt;
+        var u = borne(c.saut / c.sautDur, 0, 1);
+        c.x = melange(c.depart.x, c.arrive.x, u);
+        c.z = melange(c.depart.z, c.arrive.z, u);
+        c.y = Math.sin(u * Math.PI) * (0.16 + g.agilite * 0.24);
+        c.tangage = Math.sin(u * Math.PI) * 0.35;
+        if (u > 0.55 && !c._resolu) { c._resolu = true; resoudreSaut(c); }
+        if (u >= 1) {
+          c._resolu = false;
+          c.y = 0; c.tangage = 0;
+          if (c.etat === 'saut') { c.etat = 'guette'; c.repos = 0; }
+        }
+        return;
+      }
+
+      if (c.etat === 'rapporte') {
+        var pa = decor.paillasson;
+        var dxm = pa.x - c.x, dzm = pa.z - c.z;
+        var dm = Math.hypot(dxm, dzm);
+        tournerVers(c, Math.atan2(dxm, dzm), dt);
+        c.marche = true;
+        c.phase += dt * 9;
+        if (dm > 0.12) {
+          var vv = vitesseChat() * (c.prise === 'souris' ? 1 : 0.85);
+          c.x += Math.sin(c.dir) * vv * dt;
+          c.z += Math.cos(c.dir) * vv * dt;
+        } else {
+          // dépôt sur le paillasson : c'est là que les points tombent
+          var pts = pointsPrise(c.prise);
+          ajouterPoints(pts);
+          M.trophees.push({ type: c.prise, x: pa.x + tirer(-0.06, 0.06), z: pa.z + tirer(-0.06, 0.06), t: 6 });
+          if (M.trophees.length > 6) M.trophees.shift();
+          particule(CX + pa.x * 70, CY - 6, '+' + groupe(pts), '#ffe9a8');
+          // la curiosité paie : parfois un objet trouvé
+          if (Math.random() < g.curiosite * 0.14) {
+            var bonus = Math.floor(4 + g.curiosite * 9) * etat.multiplicateur;
+            ajouterPoints(bonus);
+            particule(CX + pa.x * 70, CY - 22, 'trouvaille +' + groupe(bonus), '#b9e7ff');
+          }
+          c.prise = null;
+          c.etat = 'guette'; c.repos = 0;
+        }
+        return;
+      }
+    }
+
+    /* ---- cible dorée -------------------------------------------------- */
+    function etapeDoree(dt) {
+      if (M.doree) {
+        M.doree.vie -= dt;
+        M.doree.ph += dt * 3;
+        if (M.doree.vie <= 0) M.doree = null;
+        return;
+      }
+      M.doreeT -= dt;
+      if (M.doreeT <= 0) {
+        M.doree = {
+          x: tirer(-1.5, 1.5), z: tirer(0.6, 2.2), y: tirer(0.35, 0.75),
+          vie: tirer(6, 10), ph: 0, type: Math.random() < 0.5 ? 'souris' : 'papillon'
+        };
+        M.doreeT = tirer(60, 180);
+      }
+    }
+
+    /* ---- sommeil ------------------------------------------------------ */
+    function etapeSommeil(dt) {
+      var c = M.chat;
+      if (c.etat === 'dort' || M.choix) return;
+      c._sommeilT = (c._sommeilT === undefined ? tirer(70, 140) : c._sommeilT) - dt;
+      if (c._sommeilT <= 0) {
+        c._sommeilT = tirer(70, 140);
+        if (etat.genome.paresse > 0.28 && M.boite <= 0 && Math.random() < 0.55 + etat.genome.paresse * 0.4) {
+          c.etat = 'dort';
+          c.sommeil = tirer(18, 42);
+          c.y = 0; c.marche = false; c.cible = null;
+        }
+      }
+    }
+
+    /* ---- boucle ------------------------------------------------------- */
+    M.etape = function (dt) {
+      if (!isFinite(dt) || dt <= 0) dt = 1 / 30;
+      dt = Math.min(dt, 0.1);                 // delta borné : jamais de saut de simulation
+      M.temps += dt;
+
+      // cycle jour / nuit (~3 min)
+      M.jour = 0.5 + 0.5 * Math.cos(M.temps / 180 * Math.PI * 2);
+      var palier = Math.round(M.jour * 4);
+      if (palier !== M.palierJour) {
+        M.palierJour = palier;
+        majPalette(palier / 4);
+      }
+
+      if (M.boite > 0) M.boite = Math.max(0, M.boite - dt);
+      if (M.fr > 0) M.fr = Math.max(0, M.fr - dt);
+      var c = M.chat;
+      if (c.humeur > 0) c.humeur = Math.max(0, c.humeur - dt * 0.02);
+
+      // balle qui roule puis s'arrête
+      var b = M.balle;
+      if (Math.abs(b.vx) + Math.abs(b.vz) > 0.005) {
+        b.x += b.vx * dt; b.z += b.vz * dt;
+        b.vx *= 0.985; b.vz *= 0.985;
+        if (b.x < -1.8 || b.x > 1.8) { b.vx = -b.vx; b.x = borne(b.x, -1.8, 1.8); }
+        if (b.z < 0.4 || b.z > 2.45) { b.vz = -b.vz; b.z = borne(b.z, 0.4, 2.45); }
+      }
+
+      // créatures
+      M.spawnT -= dt;
+      if (M.spawnT <= 0) {
+        var capMax = 3 + Math.round(etat.genome.curiosite * 2);
+        if (M.creatures.length < capMax) ajouterCreature();
+        M.spawnT = tirer(1.1, 3.0) * (M.fr > 0 ? 0.5 : 1);
+      }
+      majCreatures(dt);
+      etapeDoree(dt);
+      etapeSommeil(dt);
+
+      if (!M.choix) etapeChat(dt);
+
+      // particules
+      for (var i = M.particules.length - 1; i >= 0; i--) {
+        var p = M.particules[i];
+        p.t -= dt; p.y -= dt * 14;
+        if (p.t <= 0) M.particules.splice(i, 1);
+      }
+      for (var j = M.trophees.length - 1; j >= 0; j--) {
+        M.trophees[j].t -= dt;
+        if (M.trophees[j].t <= 0) M.trophees.splice(j, 1);
+      }
+      if (M.message) { M.message.t -= dt; if (M.message.t <= 0) M.message = null; }
+      if (M.resume) { M.resume.t -= dt; if (M.resume.t <= 0) M.resume = null; }
+      // naissance différée : on laisse d'abord lire le résumé de gain hors écran
+      if (M.chatonDiffere && !M.choix && !M.resume && etat.scoreSession >= etat.prochainPalier) {
+        M.chatonDiffere = false;
+        naissanceChaton();
+      }
+    };
+
+    /* ---- palette ------------------------------------------------------ */
+    function majPalette(f) {
+      reinitPalette();
+      for (var i = 0; i < NCOUL; i++) {
+        var a = PAL_NUIT[i], b2 = PAL_JOUR[i];
+        PAL[i] = [melange(a[0], b2[0], f), melange(a[1], b2[1], f), melange(a[2], b2[2], f)];
+      }
+      var robe = robeRgb(etat.genome), motif = motifRgb(etat.genome);
+      var att = 0.52 + 0.48 * f;
+      PAL[ROBE] = [robe[0] * att, robe[1] * att, robe[2] * att];
+      PAL[MOTIF] = [motif[0] * att, motif[1] * att, motif[2] * att];
+      // génération légendaire : tous les 10 chats, la robe devient dorée
+      if (etat.generation % 10 === 0) {
+        PAL[ROBE] = [250 * att, 205 * att, 110 * att];
+        PAL[MOTIF] = [150 * att, 110 * att, 40 * att];
+      }
+    }
+    M.majPalette = majPalette;
+    majPalette(1);
+
+    /* ---- rendu -------------------------------------------------------- */
+    M.rendre = function (ctx) {
+      var t = M.temps;
+      // caméra : léger balancement, ça suffit à faire vivre un cadre mural
+      camX = 0;
+      camY = 0.72;
+      camZ = -1.15;
+      var lacet = Math.sin(t * 0.07) * 0.045;
+      cosL = Math.cos(lacet); sinL = Math.sin(lacet);
+      // la lumière vient de la fenêtre : chaude, un peu au-dessus
+      LX2 = LX; LY2 = LY; LZ2 = LZ;
+
+      nbFaces = 0;
+      M.cibles.length = 0;
+
+      // calque 0 : le jardin, qu'on voit par la fenêtre
+      dessinerJardin(decor);
+      bornesCalque[0] = nbFaces;
+      // calque 1 : murs, fenêtre, plinthes
+      dessinerMurs(decor);
+      bornesCalque[1] = nbFaces;
+      // calque 2 : le parquet
+      dessinerSol(decor);
+      bornesCalque[2] = nbFaces;
+      // calque 3 : tapis et panier, à plat juste au-dessus du parquet
+      dessinerTapis(decor);
+      bornesCalque[3] = nbFaces;
+      // calque 4 : ombres portées (elles passent sous tous les objets)
+      dessinerOmbres(decor, M.chat, M.balle);
+      bornesCalque[4] = nbFaces;
+      // calque 5 : objets posés (meubles, trophées, chat, proies, balle, dorée)
+      dessinerMeubles(decor);
+      for (var i = 0; i < M.trophees.length; i++) {
+        var tr = M.trophees[i];
+        boite(tr.x, 0.042, tr.z, 0.032, 0.020, 0.044, tr.type === 'luciole' ? OR : MOTIF, 0, 0);
+      }
+      // la balle
+      boite(M.balle.x, 0.085, M.balle.z, 0.075, 0.075, 0.075, TISSU, 0, 0);
+      // la cible dorée
+      if (M.doree) {
+        var dz = M.doree;
+        var puls = 0.85 + 0.15 * Math.sin(dz.ph);
+        boite(dz.x, dz.y, dz.z, 0.115 * puls, 0.105 * puls, 0.115 * puls, OR, dz.ph * 0.4, 0);
+      }
+      // le chat
+      dessinerChat(M.chat);
+      // les créatures
+      for (var k = 0; k < M.creatures.length; k++) dessinerCreature(M.creatures[k], t);
+      bornesCalque[5] = nbFaces;
+
+      // fond : le ciel, dégradé du bleu clair au bleu profond
+      var c1 = melangeCouleur(PAL_NUIT[CIEL], [168, 212, 255], M.jour);
+      var c2 = melangeCouleur(PAL_NUIT[CIEL], [125, 178, 254], M.jour);
+      var grad = null;
+      if (ctx.createLinearGradient) {
+        grad = ctx.createLinearGradient(0, 0, 0, HAUTEUR);
+        grad.addColorStop(0, rgbTexte(c1));
+        grad.addColorStop(1, rgbTexte(c2));
+        ctx.fillStyle = grad;
+      } else {
+        ctx.fillStyle = rgbTexte(c1);
+      }
+      ctx.fillRect(0, 0, LARGEUR, HAUTEUR);
+
+      // faces : le jardin et la pièce d'abord…
+      dessinerCalques(ctx, 0, 5);
+      // …puis un halo chaud, comme la lumière qui entre par la fenêtre…
+      var pf = projeterPoint(0.1, 0, 1.9);
+      if (pf && ctx.createRadialGradient) {
+        var halo = ctx.createRadialGradient(pf[0], pf[1], 4, pf[0], pf[1], 110);
+        halo.addColorStop(0, 'rgba(255,226,160,0.22)');
+        halo.addColorStop(1, 'rgba(255,226,160,0)');
+        ctx.fillStyle = halo;
+        ctx.fillRect(0, 0, LARGEUR, HAUTEUR);
+      }
+      // …et enfin les objets, nets, par-dessus la lumière
+      dessinerCalques(ctx, 5, 6);
+
+      // ---- HUD : un bandeau sombre arrondi, lisible à deux mètres ----
+      var scoreTxt = groupe(etat.scoreSession);
+      ctx.textBaseline = 'alphabetic';
+      ctx.textAlign = 'left';
+      ctx.font = 'bold 30px monospace';
+      var largeurTxt = 96;
+      if (ctx.measureText) {
+        var mt = ctx.measureText(scoreTxt);
+        if (mt && isFinite(mt.width)) largeurTxt = mt.width;
+      }
+      var bw = Math.max(118, largeurTxt + 34), bh = 76;
+      ctx.fillStyle = 'rgba(28,20,14,0.38)';
+      panneauArrondi(ctx, 10, 10, bw, bh, 11);
+      ctx.fillStyle = 'rgba(255,235,196,0.16)';
+      panneauArrondi(ctx, 11, 11, bw - 2, 1.5, 1);
+
+      ctx.font = 'bold 30px monospace';
+      ctx.fillStyle = '#fffdf7';
+      ctx.fillText(scoreTxt, 26, 44);
+
+      var multTxt = '×' + etat.multiplicateur;
+      var effet = (M.boite > 0 ? '×2' : '') + (M.fr > 0 ? '×2' : '');
+      if (effet) multTxt += '→' + effet;
+      ctx.font = 'bold 14px monospace';
+      ctx.fillStyle = '#ffd452';
+      ctx.fillText(multTxt, 26, 63);
+
+      ctx.font = '12px monospace';
+      ctx.fillStyle = 'rgba(255,255,255,0.82)';
+      ctx.fillText('gén ' + etat.generation, 26, 78);
+
+      // lignée : silhouettes discrètes en bas à droite
+      var lignee = etat.lignee;
+      var larg = 0;
+      ctx.globalAlpha = 0.42;
+      for (var L = 0; L < lignee.length && L < 7; L++) {
+        silhouette(ctx, LARGEUR - 22 - L * 22, HAUTEUR - 12, 18, lignee[L].genome, false);
+        larg += 22;
+      }
+      ctx.globalAlpha = 1;
+
+      // zones tactiles (chat, balle, cible dorée)
+      var cr2 = M.chat;
+      var pt = projeterPoint(cr2.x, cr2.y + 0.22, cr2.z);
+      if (pt) M.cibles.push({ type: 'chat', x: pt[0], y: pt[1], r: 30 });
+      var ptb = projeterPoint(M.balle.x, 0.07, M.balle.z);
+      if (ptb) M.cibles.push({ type: 'balle', x: ptb[0], y: ptb[1], r: 20 });
+      if (M.doree) {
+        var ptd = projeterPoint(M.doree.x, M.doree.y, M.doree.z);
+        if (ptd) {
+          M.cibles.push({ type: 'doree', x: ptd[0], y: ptd[1], r: 26 });
+          // halo : deux cercles, c'est peu coûteux et ça se voit de loin
+          var pul2 = 0.6 + 0.4 * Math.sin(M.doree.ph * 2);
+          ctx.beginPath();
+          ctx.arc(ptd[0], ptd[1], 9 + pul2 * 7, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(255,224,150,' + (0.35 + pul2 * 0.4).toFixed(2) + ')';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(ptd[0], ptd[1], 4 + pul2 * 3, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(255,235,180,' + (0.3 + pul2 * 0.35).toFixed(2) + ')';
+          ctx.fill();
+        }
+      }
+
+      // bulle de sommeil
+      if (M.chat.etat === 'dort') {
+        var pts = projeterPoint(M.chat.x, 0.5, M.chat.z);
+        if (pts) {
+          ctx.font = 'bold 12px monospace';
+          ctx.fillStyle = 'rgba(255,255,255,0.85)';
+          ctx.fillText('z', pts[0] + 8, pts[1] - 4);
+          ctx.fillText('z', pts[0] + 14, pts[1] - 12);
+          ctx.fillText('Z', pts[0] + 21, pts[1] - 21);
+        }
+      }
+
+      // particules
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 11px monospace';
+      for (var pp = 0; pp < M.particules.length; pp++) {
+        var pa = M.particules[pp];
+        ctx.globalAlpha = Math.min(1, pa.t);
+        ctx.fillStyle = pa.coul;
+        ctx.fillText(pa.texte, pa.x, pa.y);
+      }
+      ctx.globalAlpha = 1;
+      ctx.textAlign = 'left';
+
+      // message ponctuel
+      if (M.message) {
+        ctx.globalAlpha = Math.min(1, M.message.t);
+        ctx.font = 'bold 13px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#fff';
+        ctx.fillText(M.message.texte, 240, 110);
+        ctx.textAlign = 'left';
+        ctx.globalAlpha = 1;
+      }
+
+      // résumé de gain hors écran
+      if (M.resume) dessinerResume(ctx, M.resume);
+      // choix du chaton
+      if (M.choix) dessinerChoix(ctx, M.choix);
+    };
+
+    /* ---- projection d'un point isolé (pour le tactile) ---------------- */
+    function projeterPoint(x, y, z) {
+      var dx = x - camX, dy = y - camY, dz = z - camZ;
+      var cxx = dx * cosL + dz * sinL;
+      var zl = -dx * sinL + dz * cosL;
+      var czz = -dy * SIN_T + zl * COS_T;
+      var cyy = dy * COS_T + zl * SIN_T;
+      if (!(czz > NEAR)) return null;
+      var sx = CX + FOC * cxx / czz;
+      var sy = CY - FOC * cyy / czz;
+      if (!isFinite(sx) || !isFinite(sy)) return null;
+      return [sx, sy];
+    }
+
+    /* ---- tactile ------------------------------------------------------ */
+    M.tap = function (x, y) {
+      // 1. le choix du chaton passe avant tout
+      if (M.choix) {
+        for (var i = 0; i < M.choix.length; i++) {
+          var z = ZONES_CHOIX[i];
+          if (x >= z[0] && x <= z[2] && y >= z[1] && y <= z[3]) {
+            changerChaton(i);
+            return 'chaton';
+          }
+        }
+        return null;
+      }
+      // 2. la cible dorée (la plus petite, donc prioritaire)
+      var cibles = M.cibles.slice();
+      cibles.sort(function (a, b) { return a.r - b.r; });
+      for (var j = 0; j < cibles.length; j++) {
+        var c = cibles[j];
+        if (Math.hypot(x - c.x, y - c.y) <= c.r) {
+          if (c.type === 'doree' && M.doree) {
+            etat.multiplicateur += 1;
+            etat.stats.dorees += 1;
+            M.doree = null;
+            M.doreeT = tirer(60, 180);
+            particule(c.x, c.y, '×' + etat.multiplicateur, '#ffd452');
+            M.message = { texte: 'cible dorée ! multiplicateur ×' + etat.multiplicateur, t: 2.6 };
+            return 'doree';
+          }
+          if (c.type === 'balle') {
+            var b = M.balle;
+            b.vx = tirer(-0.9, 0.9); b.vz = tirer(-0.5, 0.5);
+            if (M.chat.etat !== 'dort') { M.chat.etat = 'joue'; M.chat.cible = null; }
+            particule(c.x, c.y - 8, '!', '#fff');
+            return 'balle';
+          }
+          if (c.type === 'chat') {
+            var ch = M.chat;
+            if (ch.etat === 'dort') {
+              ch.etat = 'guette'; ch.repos = 0; ch.sommeil = 0;
+              particule(c.x, c.y - 14, 'réveillé', '#fff');
+              return 'reveil';
+            }
+            M.boite = 60;                 // caresse : rendement x2 pendant 60 s
+            ch.humeur = Math.min(1, ch.humeur + 0.34);
+            ch.caresses += 1;
+            particule(c.x, c.y - 14, '♥', '#ffb3c8');
+            return 'caresse';
+          }
+        }
+      }
+      return null;
+    };
+
+    M.changerChaton = changerChaton;
+    M.naissanceChaton = naissanceChaton;
+    return M;
+  }
+
+  var ZONES_CHOIX = [[24, 52, 152, 214], [176, 52, 304, 214], [328, 52, 456, 214]];
+
+  /* ---------------------------------------------------------------------
+     9. Panneaux (2D, par-dessus la 3D)
+     --------------------------------------------------------------------- */
+  function dessinerResume(ctx, r) {
+    var a = Math.min(1, r.t * 1.5);
+    ctx.globalAlpha = a;
+    ctx.fillStyle = 'rgba(12,10,8,0.72)';
+    ctx.fillRect(96, 84, 288, 62);
+    ctx.strokeStyle = 'rgba(255,224,150,0.5)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(96.5, 84.5, 287, 61);
+    ctx.textAlign = 'center';
+    ctx.font = '12px monospace';
+    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    ctx.fillText('pendant ton absence (' + dureeLisible(r.utilise) + ')', 240, 104);
+    ctx.font = 'bold 14px monospace';
+    ctx.fillStyle = '#ffe9a8';
+    ctx.fillText(r.texte, 240, 126);
+    if (r.plafond) {
+      ctx.font = '10px monospace';
+      ctx.fillStyle = 'rgba(255,255,255,0.55)';
+      ctx.fillText('compté au maximum sur 8 h', 240, 140);
+    }
+    ctx.textAlign = 'left';
+    ctx.globalAlpha = 1;
+  }
+
+  function dessinerChoix(ctx, cands) {
+    ctx.fillStyle = 'rgba(10,8,6,0.62)';
+    ctx.fillRect(0, 0, LARGEUR, HAUTEUR);
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 13px monospace';
+    ctx.fillStyle = '#ffe9a8';
+    ctx.fillText('UN CHATON EST NÉ — CHOISIS-LE', 240, 32);
+    ctx.font = '10px monospace';
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    ctx.fillText('le chat actuel rejoint la lignée', 240, 46);
+    var noms = { chasseur: 'chasseur', reveur: 'rêveur', glouton: 'glouton', calin: 'câlin' };
+    for (var i = 0; i < cands.length; i++) {
+      var z = ZONES_CHOIX[i];
+      var g = cands[i];
+      ctx.fillStyle = 'rgba(255,255,255,0.08)';
+      ctx.fillRect(z[0], z[1], z[2] - z[0], z[3] - z[1]);
+      ctx.strokeStyle = 'rgba(255,224,150,0.35)';
+      ctx.strokeRect(z[0] + 0.5, z[1] + 0.5, z[2] - z[0] - 1, z[3] - z[1] - 1);
+      silhouette(ctx, (z[0] + z[2]) / 2, z[1] + 44, 44, g, true);
+      // traits : libellé puis barre, lisibles à deux mètres
+      var bx = z[0] + 14, bw = z[2] - z[0] - 28;
+      barre(ctx, bx, z[1] + 72, bw, 'agilité', g.agilite);
+      barre(ctx, bx, z[1] + 91, bw, 'curiosité', g.curiosite);
+      barre(ctx, bx, z[1] + 110, bw, 'paresse', g.paresse);
+      ctx.font = 'bold 12px monospace';
+      ctx.fillStyle = '#ffe9a8';
+      ctx.textAlign = 'center';
+      ctx.fillText(noms[g.temperament] || g.temperament, (z[0] + z[2]) / 2, z[1] + 142);
+    }
+    ctx.textAlign = 'left';
+  }
+
+  function barre(ctx, x, y, w, label, v) {
+    ctx.font = '8px monospace';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(255,255,255,0.66)';
+    ctx.fillText(label, x, y);
+    ctx.fillStyle = 'rgba(255,255,255,0.15)';
+    ctx.fillRect(x, y + 6, w, 5);
+    ctx.fillStyle = v > 0.66 ? '#9fe08a' : (v > 0.33 ? '#ffd452' : '#ff9f7a');
+    ctx.fillRect(x, y + 6, Math.max(1, w * borne(v, 0, 1)), 5);
+  }
+
+  // silhouette de chat, vue de profil, en 2D (galerie + choix du chaton)
+  function silhouette(ctx, cx, cy, h, genome, detail) {
+    var g = genomeAssaini(genome);
+    var robe = robeRgb(g), motif = motifRgb(g);
+    var u = h / 100;
+    var corps = 'rgb(' + (robe[0] | 0) + ',' + (robe[1] | 0) + ',' + (robe[2] | 0) + ')';
+    var sombre = 'rgb(' + (motif[0] | 0) + ',' + (motif[1] | 0) + ',' + (motif[2] | 0) + ')';
+    ctx.save();
+    ctx.translate(cx, cy);
+    // pattes
+    ctx.fillStyle = sombre;
+    ctx.fillRect(-24 * u, 4 * u, 9 * u, 30 * u);
+    ctx.fillRect(10 * u, 4 * u, 9 * u, 30 * u);
+    // queue
+    ctx.strokeStyle = corps;
+    ctx.lineWidth = 8 * u;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-26 * u, -4 * u);
+    ctx.quadraticCurveTo(-46 * u, -16 * u, -34 * u, -34 * u);
+    ctx.stroke();
+    // corps
+    ctx.fillStyle = corps;
+    ctx.save();
+    ctx.translate(-6 * u, -14 * u);
+    ctx.scale(1, 0.66);
+    ctx.beginPath();
+    ctx.arc(0, 0, 28 * u, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    // tête
+    ctx.beginPath();
+    ctx.arc(24 * u, -34 * u, 17 * u, 0, Math.PI * 2);
+    ctx.fill();
+    // oreilles
+    ctx.beginPath();
+    ctx.moveTo(13 * u, -46 * u); ctx.lineTo(15 * u, -62 * u); ctx.lineTo(26 * u, -49 * u);
+    ctx.closePath(); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(30 * u, -49 * u); ctx.lineTo(39 * u, -60 * u); ctx.lineTo(40 * u, -43 * u);
+    ctx.closePath(); ctx.fill();
+    // motif
+    ctx.fillStyle = sombre;
+    if (g.motif === 'rayures') {
+      for (var i = 0; i < 3; i++) {
+        ctx.fillRect((-20 + i * 12) * u, -34 * u, 5 * u, 12 * u);
+      }
+    } else if (g.motif === 'taches') {
+      for (var j = 0; j < 3; j++) {
+        ctx.beginPath();
+        ctx.arc((-18 + j * 13) * u, (-26 + (j % 2) * 7) * u, 4.5 * u, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    if (detail) {
+      // œil et truffe : ce qui distingue un chaton d'une tache
+      ctx.fillStyle = '#1c1613';
+      ctx.fillRect(28 * u, -38 * u, 4 * u, 3 * u);
+      ctx.fillStyle = '#ffd452';
+      ctx.fillRect(33 * u, -33 * u, 3 * u, 2.5 * u);
+    }
+    ctx.restore();
+  }
+
+  /* ---------------------------------------------------------------------
+     10. Réseau : lecture / écriture de l'état sur le pont
+     --------------------------------------------------------------------- */
+  function maintenantSec() { return Date.now() / 1000; }
+
+  function chargerEtat(cle, base) {
+    if (!cle || typeof fetch !== 'function') return Promise.resolve(null);
+    var url = base + '/a/' + encodeURIComponent(cle) + '/kv/ronron';
+    // pas de blocage : si ça traîne, on garde les valeurs par défaut
+    return new Promise(function (res) {
+      var fini = false;
+      var minuteur = setTimeout(function () { if (!fini) { fini = true; res(null); } }, 4000);
+      try {
+        fetch(url, { cache: 'no-store' }).then(function (r) {
+          if (!r.ok) throw new Error('http ' + r.status);
+          return r.json();
+        }).then(function (j) {
+          if (fini) return;
+          fini = true; clearTimeout(minuteur);
+          res(j && typeof j === 'object' ? j : null);
+        }).catch(function () {
+          if (fini) return;
+          fini = true; clearTimeout(minuteur);
+          res(null);
+        });
+      } catch (e) {
+        if (!fini) { fini = true; clearTimeout(minuteur); res(null); }
+      }
+    });
+  }
+
+  function sauverEtat(cle, base, etat) {
+    if (!cle || typeof fetch !== 'function') return;
+    var copie = {
+      version: 1,
+      genome: etat.genome,
+      generation: etat.generation,
+      multiplicateur: etat.multiplicateur,
+      scoreSession: Math.floor(etat.scoreSession),
+      highScore: Math.floor(etat.highScore),
+      scoreTotal: Math.floor(etat.scoreTotal),
+      lignee: etat.lignee,
+      nbChatons: etat.nbChatons,
+      prochainPalier: etat.prochainPalier,
+      horodatage: Math.floor(maintenantSec()),
+      stats: etat.stats
+    };
+    etat.horodatage = copie.horodatage;
+    try {
+      fetch(base + '/a/' + encodeURIComponent(cle) + '/kv/ronron', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(copie)
+      }).catch(function () { /* hors ligne : on réessaiera */ });
+    } catch (e) { /* jamais bloquant */ }
+  }
+
+  /* ---------------------------------------------------------------------
+     11. Démarrage navigateur
+     --------------------------------------------------------------------- */
+  function demarrer() {
+    var cv = document.getElementById('c');
+    if (!cv) return;
+    cv.width = LARGEUR; cv.height = HAUTEUR;
+    var ctx = cv.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+
+    var CLE = new URLSearchParams(location.search).get('k') || '';
+    var BASE = location.pathname.replace(/\/apps\/.*$/, '').replace(/\/$/, '');
+
+    // on démarre TOUT DE SUITE avec les valeurs par défaut
+    var moteur = creerMoteur(etatParDefaut());
+    global.RONRON_MOTEUR = moteur;
+
+    var dernier = 0;
+    function boucle(now) {
+      var dt = dernier ? (now - dernier) / 1000 : 1 / 30;
+      dernier = now;
+      if (!isFinite(dt) || dt <= 0) dt = 1 / 30;
+      dt = Math.min(dt, 0.1);
+      try {
+        moteur.etape(dt);
+        moteur.rendre(ctx);
+      } catch (e) {
+        // une image qui casse ne doit jamais arrêter le cadre
+        if (global.console) global.console.error('ronron', e);
+      }
+      requestAnimationFrame(boucle);
+    }
+    requestAnimationFrame(boucle);
+
+    // chargement de l'état : en tâche de fond, sans bloquer le jeu
+    chargerEtat(CLE, BASE).then(function (brut) {
+      if (!brut) return;
+      var etat0 = etatAssaini(brut);
+      var gain = gainHorsEcran(etat0, maintenantSec());
+      moteur = creerMoteur(etat0);
+      global.RONRON_MOTEUR = moteur;
+      var e = moteur.etat;             // creerMoteur rend une copie : on crédite CELLE-LÀ
+      if (gain.points > 0) {
+        e.scoreSession += gain.points;
+        e.scoreTotal += gain.points;
+        e.stats.prises += gain.proies;
+        if (e.scoreSession > e.highScore) e.highScore = e.scoreSession;
+        if (e.scoreSession >= e.prochainPalier) moteur.chatonDiffere = true;
+        var texte = '';
+        if (gain.proies > 0) texte = groupe(gain.proies) + ' proies · ';
+        texte += '+' + groupe(gain.points) + ' points';
+        moteur.resume = { t: 5, utilise: gain.utilise, texte: texte, plafond: gain.plafond };
+      }
+      e.horodatage = Math.floor(maintenantSec());
+    });
+
+    // sauvegarde périodique et sur sortie
+    setInterval(function () { sauverEtat(CLE, BASE, moteur.etat); }, 20000);
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'hidden') sauverEtat(CLE, BASE, moteur.etat);
+    });
+    global.addEventListener('pagehide', function () { sauverEtat(CLE, BASE, moteur.etat); });
+
+    // tactile : on convertit les coordonnées écran vers les coordonnées internes
+    function taper(clientX, clientY) {
+      var r = cv.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      var x = (clientX - r.left) / r.width * LARGEUR;
+      var y = (clientY - r.top) / r.height * HAUTEUR;
+      moteur.tap(x, y);
+    }
+    cv.addEventListener('pointerdown', function (e) {
+      e.preventDefault();
+      taper(e.clientX, e.clientY);
+    }, { passive: false });
+    cv.addEventListener('touchstart', function (e) {
+      if (e.touches && e.touches.length) {
+        e.preventDefault();
+        taper(e.touches[0].clientX, e.touches[0].clientY);
+      }
+    }, { passive: false });
+  }
+
+  /* ---------------------------------------------------------------------
+     12. Export (permet de tester la logique dans node, sans DOM)
+     --------------------------------------------------------------------- */
+  var API = {
+    LARGEUR: LARGEUR, HAUTEUR: HAUTEUR, MAX_FACES: MAX_FACES,
+    PLAFOND_HORS_ECRAN: PLAFOND_HORS_ECRAN,
+    genomeAleatoire: genomeAleatoire,
+    genomeAssaini: genomeAssaini,
+    chaton: chaton,
+    etatParDefaut: etatParDefaut,
+    etatAssaini: etatAssaini,
+    prisesParSeconde: prisesParSeconde,
+    rendementParSeconde: rendementParSeconde,
+    gainHorsEcran: gainHorsEcran,
+    creerMoteur: creerMoteur,
+    robeRgb: robeRgb,
+    dureeLisible: dureeLisible
+  };
+  global.RONRON = API;
+
+  if (typeof document !== 'undefined' && document.getElementById) {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', demarrer);
+    } else {
+      demarrer();
+    }
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+</script>
+</body>
+</html>

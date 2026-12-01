@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Caméra Echo</title>
+<style>
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html,body { height:100%; background:#07090d; color:#e7eef7;
+    font-family:"Inter","Segoe UI",system-ui,sans-serif; overflow:hidden; }
+  #scene { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; }
+  #flux { max-width:100%; max-height:100%; display:block; background:#000; }
+  #vide { position:absolute; inset:0; display:flex; flex-direction:column; gap:8px;
+    align-items:center; justify-content:center; color:#5d7086; font-size:15px; text-align:center; }
+  #vide small { color:#3f5061; font-size:12px; }
+  #barre { position:absolute; left:0; right:0; bottom:0; height:56px; display:flex;
+    align-items:center; gap:8px; padding:0 14px;
+    background:linear-gradient(transparent,rgba(7,9,13,.92) 40%); }
+  button { height:36px; padding:0 16px; border:1px solid #2a3543; border-radius:9px;
+    background:#141c27; color:#dbe6f2; font-size:13px; font-weight:700; letter-spacing:.3px; }
+  button:active { background:#1c2838; }
+  #etat { margin-left:auto; font-size:12px; color:#7f93a8; font-weight:600; }
+  #etat.ok { color:#3ddc84; }
+  #etat.ko { color:#ff6b76; }
+</style>
+</head>
+<body>
+<div id="scene"><img id="flux" alt="Flux caméra"></div>
+<div id="vide">
+  <div>Caméra hors ligne</div>
+  <small>L'app DroidCam doit rester ouverte sur l'Echo</small>
+</div>
+<nav id="barre">
+  <button id="photo" type="button">PHOTO</button>
+  <button id="relance" type="button">RECONNECTER</button>
+  <span id="etat">connexion…</span>
+</nav>
+<script>
+(function () {
+  var CLE = new URLSearchParams(location.search).get('k') || '';
+  var BASE = location.pathname.replace(/\/apps\/.*$/, '').replace(/\/$/, '');
+  var flux = document.getElementById('flux');
+  var vide = document.getElementById('vide');
+  var etat = document.getElementById('etat');
+  var essais = 0;
+
+  function brancher() {
+    // le flux MJPEG est relaid par le pont : la page reste en HTTPS, sans blocage
+    flux.src = BASE + '/cam/' + encodeURIComponent(CLE) + '?t=' + Date.now();
+    etat.textContent = 'connexion…';
+    etat.className = '';
+  }
+
+  flux.addEventListener('load', function () {
+    vide.style.display = 'none';
+    etat.textContent = 'en direct';
+    etat.className = 'ok';
+    essais = 0;
+  });
+  flux.addEventListener('error', function () {
+    vide.style.display = 'flex';
+    etat.textContent = 'hors ligne';
+    etat.className = 'ko';
+    // on retente tout seul, de plus en plus espacé
+    essais++;
+    setTimeout(brancher, Math.min(30000, 2000 * essais));
+  });
+
+  document.getElementById('relance').addEventListener('click', function () {
+    essais = 0;
+    brancher();
+  });
+
+  document.getElementById('photo').addEventListener('click', function () {
+    var c = document.createElement('canvas');
+    c.width = flux.naturalWidth || 640;
+    c.height = flux.naturalHeight || 480;
+    c.getContext('2d').drawImage(flux, 0, 0, c.width, c.height);
+    var a = document.createElement('a');
+    a.download = 'echo-' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.png';
+    a.href = c.toDataURL('image/png');
+    a.click();
+  });
+
+  brancher();
+}());
+</script>
+</body>
+</html>

@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=960, initial-scale=1">
+<title>PC</title>
+<style>
+  :root { --fond:#0b0f17; --carte:#141a24; --bord:#1e2836; --txt:#e8eef7;
+          --douX:#7d8590; --accent:#2f81f7; --chaud:#d29922; --tresChaud:#f85149; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; overflow:hidden; background:var(--fond); color:var(--txt);
+               font-family:-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+               -webkit-font-smoothing:antialiased; user-select:none; }
+  #kiosque { position:relative; height:100%; display:flex; flex-direction:column;
+             padding:8px 12px 12px; }
+  header { flex:0 0 34px; display:flex; align-items:center; justify-content:space-between;
+           padding:0 4px; }
+  header .gauche { display:flex; align-items:center; gap:9px; font-size:15px; font-weight:600;
+                   letter-spacing:1.5px; color:#cfd8e3; }
+  header .ico { font-size:17px; opacity:.85; }
+  header .droite { font-size:13px; color:#8b949e; font-variant-numeric:tabular-nums; }
+
+  #vu { flex:1; min-height:0; display:grid; gap:10px;
+        grid-template-columns:1.05fr 1.05fr 0.95fr; grid-template-rows:1fr 1fr; }
+  .c { background:var(--carte); border:1px solid var(--bord); border-radius:14px;
+       padding:9px 13px 12px; display:flex; flex-direction:column; min-height:0; overflow:hidden; }
+  .c h2 { margin:0 0 6px; font-size:10.5px; font-weight:600; letter-spacing:1.3px;
+          color:var(--douX); }
+  .c.large { grid-column:span 2; }
+
+  .val { font-size:40px; font-weight:600; line-height:1.02; letter-spacing:-.5px;
+         font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .val small { font-size:15px; font-weight:500; color:var(--douX); margin-left:9px;
+               letter-spacing:0; }
+  .val.petit { font-size:25px; letter-spacing:0; }
+  .note { margin-top:auto; font-size:10.5px; color:#5d6b7d; letter-spacing:.3px; }
+
+  .barre { height:8px; border-radius:5px; background:#1a2432; overflow:hidden; margin-top:auto; }
+  .barre i { display:block; height:100%; width:0; border-radius:5px; background:var(--accent);
+             transition:width .45s ease-out, background .3s linear; }
+
+  .ligne { display:flex; align-items:baseline; justify-content:space-between; padding:2px 0;
+           font-size:13px; color:#9aa6b6; }
+  .ligne b { font-size:22px; font-weight:600; color:var(--txt); font-variant-numeric:tabular-nums; }
+  .ligne b.chaud { color:var(--chaud); }
+  .ligne b.tres-chaud { color:var(--tresChaud); }
+
+  #disques { display:grid; grid-template-columns:repeat(auto-fit, minmax(168px, 1fr));
+             gap:7px 16px; align-content:start; overflow:hidden; }
+  .dsk-h { display:flex; align-items:baseline; justify-content:space-between; gap:8px;
+           font-size:12.5px; color:#9aa6b6; }
+  .dsk-h b { font-size:13.5px; font-weight:600; color:var(--txt); }
+  .dsk-h span { color:var(--douX); font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .dsk-b { height:5px; border-radius:4px; background:#1a2432; margin-top:4px; overflow:hidden; }
+  .dsk-b i { display:block; height:100%; background:var(--accent); border-radius:4px; opacity:.75; }
+  .vide { font-size:22px; color:var(--douX); }
+
+  /* ---- etat eteint / en veille : calme, pas alarmant ---- */
+  #off { display:none; flex:1; flex-direction:column; align-items:center; justify-content:center;
+         gap:14px; }
+  body.eteint #vu { display:none; }
+  body.eteint #off { display:flex; }
+  #off .halo { width:104px; height:104px; border-radius:50%; border:1px dashed #26303f;
+               display:flex; align-items:center; justify-content:center; font-size:42px;
+               opacity:.55; }
+  #off .titre { font-size:31px; font-weight:600; letter-spacing:5px; color:#8b949e; }
+  #off .sous { font-size:13px; color:#5d6b7d; letter-spacing:.4px; }
+</style>
+</head>
+<body>
+<div id="kiosque">
+  <header>
+    <div class="gauche"><span class="ico">🖥</span><span id="machine">PC</span></div>
+    <div class="droite" id="age">—</div>
+  </header>
+
+  <main id="vu">
+    <section class="c">
+      <h2>PROCESSEUR</h2>
+      <div class="val"><span id="cpu">—</span><small id="cpu-u">%</small></div>
+      <div class="barre"><i id="cpu-bar"></i></div>
+    </section>
+
+    <section class="c">
+      <h2>MÉMOIRE</h2>
+      <div class="val"><span id="ram">—</span><small id="ram-total"></small></div>
+      <div class="barre"><i id="ram-bar"></i></div>
+    </section>
+
+    <section class="c">
+      <h2>TEMPÉRATURES</h2>
+      <div class="ligne"><span>CPU</span><b id="temp-cpu">—</b></div>
+      <div class="ligne"><span>GPU</span><b id="temp-gpu">—</b></div>
+      <div class="note" id="temp-src"></div>
+    </section>
+
+    <section class="c large">
+      <h2>DISQUES</h2>
+      <div id="disques"><div class="vide">—</div></div>
+    </section>
+
+    <section class="c">
+      <h2>ALLUMÉ DEPUIS</h2>
+      <div class="val petit" id="uptime">—</div>
+      <div class="note" id="uptime-date"></div>
+    </section>
+  </main>
+
+  <div id="off">
+    <div class="halo">🖥</div>
+    <div class="titre">PC ÉTEINT</div>
+    <div class="sous" id="off-sous">aucune mesure reçue</div>
+  </div>
+</div>
+
+<script>
+const CLE = new URLSearchParams(location.search).get('k') || '';
+const BASE = location.pathname.replace(/\/apps\/.*$/, '').replace(/\/$/, '');
+const MAX_AGE = 90;          // secondes : au-dela, le PC est considere eteint / en veille
+const PERIODE = 5000;        // rafraichissement des donnees
+
+let mesure = null;           // dernier JSON recu (peut valoir {})
+const $ = id => document.getElementById(id);
+
+/* ---------- aides ---------- */
+function num(v) {
+  if (v === null || v === undefined || v === '' || typeof v === 'boolean') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+function fr(n, dec) {
+  if (n === null) return '—';
+  try {
+    return n.toLocaleString('fr-FR', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+  } catch (e) {
+    return n.toFixed(dec).replace('.', ',');
+  }
+}
+function echapper(s) {
+  return String(s === null || s === undefined ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function ageSecondes() {
+  if (!mesure) return null;
+  let ts = num(mesure.ts);
+  if (ts === null) return null;
+  if (ts > 1e11) ts = ts / 1000;                 // ts en millisecondes par erreur
+  const age = Math.floor(Date.now() / 1000 - ts);
+  return age < 0 ? 0 : age;                      // horloge du PC legerement en avance
+}
+function duree(s) {
+  if (s === null) return '—';
+  if (s < 60) return s + ' s';
+  const m = Math.round(s / 60);
+  if (m < 60) return m + ' min';
+  const h = Math.floor(m / 60), mm = m % 60;
+  if (h < 24) return h + ' h ' + String(mm).padStart(2, '0');
+  const j = Math.floor(h / 24), hh = h % 24;
+  return j + ' j ' + String(hh).padStart(2, '0') + ' h';
+}
+function memoire(mb, forceGo) {
+  const v = num(mb);
+  if (v === null) return '—';
+  if (forceGo || v >= 1024) return fr(v / 1024, 1) + ' Go';
+  return fr(v, 0) + ' Mo';
+}
+function classeTemp(el, c) {
+  el.className = c === null ? '' : c >= 90 ? 'tres-chaud' : c >= 80 ? 'chaud' : '';
+}
+
+/* ---------- rendu ---------- */
+function rendre() {
+  const age = ageSecondes();
+  const vivant = age !== null && age <= MAX_AGE;
+  document.body.classList.toggle('eteint', !vivant);
+
+  const nom = mesure && typeof mesure.nom === 'string' && mesure.nom.trim() ? mesure.nom.trim() : 'PC';
+  $('machine').textContent = nom;
+  $('age').textContent = age === null ? '—'
+    : (age < 2 ? "à l'instant" : 'il y a ' + duree(age));
+
+  if (!vivant) {
+    $('off-sous').textContent = age === null
+      ? 'aucune mesure reçue'
+      : 'ou en veille · dernière mesure il y a ' + duree(age);
+    return;
+  }
+
+  /* CPU */
+  const cpu = num(mesure.cpu_pct);
+  $('cpu').textContent = cpu === null ? '—' : fr(cpu, 0);
+  $('cpu-u').style.visibility = cpu === null ? 'hidden' : 'visible';
+  const barreCpu = $('cpu-bar');
+  barreCpu.style.width = (cpu === null ? 0 : Math.max(0, Math.min(100, cpu))) + '%';
+  barreCpu.style.background = cpu === null ? 'var(--accent)'
+    : cpu >= 90 ? 'var(--tresChaud)' : cpu >= 75 ? 'var(--chaud)' : 'var(--accent)';
+
+  /* RAM */
+  const used = num(mesure.ram_used_mb), total = num(mesure.ram_total_mb);
+  const go = total !== null && total >= 1024;
+  $('ram').textContent = memoire(used, go);
+  $('ram-total').textContent = total === null ? '' : 'sur ' + memoire(total, go);
+  const barreRam = $('ram-bar');
+  if (used === null || !total) {
+    barreRam.style.width = '0%';
+    barreRam.style.background = 'var(--accent)';
+  } else {
+    const p = Math.max(0, Math.min(100, used / total * 100));
+    barreRam.style.width = p + '%';
+    barreRam.style.background = p >= 92 ? 'var(--tresChaud)' : p >= 80 ? 'var(--chaud)' : 'var(--accent)';
+  }
+
+  /* temperatures */
+  const tc = num(mesure.temp_cpu), tg = num(mesure.temp_gpu);
+  const elTc = $('temp-cpu'), elTg = $('temp-gpu');
+  elTc.textContent = tc === null ? '—' : fr(tc, 0) + ' °C';
+  elTg.textContent = tg === null ? '—' : fr(tg, 0) + ' °C';
+  classeTemp(elTc, tc);
+  classeTemp(elTg, tg);
+  const src = mesure.source_temp;
+  $('temp-src').textContent = src === 'lhm' ? 'via LibreHardwareMonitor'
+    : src === 'wmi' ? 'via WMI (ACPI)'
+    : (tc === null && tg === null ? 'capteur indisponible' : '');
+
+  /* disques (le script peut envoyer un objet seul si un unique volume) */
+  let disques = mesure.disques;
+  if (!Array.isArray(disques)) disques = (disques && typeof disques === 'object') ? [disques] : [];
+  const boite = $('disques');
+  if (!disques.length) {
+    boite.innerHTML = '<div class="vide">—</div>';
+  } else {
+    boite.innerHTML = disques.slice(0, 6).map(function (d) {
+      const libre = num(d && d.libre_go), tot = num(d && d.total_go);
+      const p = (libre === null || !tot) ? 0 : Math.max(0, Math.min(100, libre / tot * 100));
+      const droit = (libre === null && tot === null) ? '—'
+        : fr(libre, 0) + ' / ' + fr(tot, 0) + ' Go libres';
+      const lettre = echapper(d && d.nom) || '—';
+      return '<div class="dsk"><div class="dsk-h"><b>' + lettre + '</b><span>' + droit + '</span></div>'
+        + '<div class="dsk-b"><i style="width:' + p + '%"></i></div></div>';
+    }).join('');
+  }
+
+  /* uptime */
+  const up = num(mesure.uptime_s);
+  $('uptime').textContent = up === null ? '—' : duree(up);
+  if (up === null) {
+    $('uptime-date').textContent = '';
+  } else {
+    const d = new Date(Date.now() - up * 1000);
+    $('uptime-date').textContent = isNaN(d.getTime()) ? ''
+      : 'depuis le ' + d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })
+        + ' à ' + d.toTimeString().slice(0, 5);
+  }
+}
+
+/* ---------- donnees ---------- */
+async function rafraichir() {
+  try {
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const minuteur = ctrl ? setTimeout(function () { ctrl.abort(); }, 4000) : null;
+    const r = await fetch(BASE + '/a/' + CLE + '/kv/pc?t=' + Date.now(),
+      ctrl ? { signal: ctrl.signal } : undefined);
+    if (minuteur) clearTimeout(minuteur);
+    if (!r.ok) return;                       // on garde la mesure precedente
+    const d = await r.json();
+    mesure = (d && typeof d === 'object') ? d : {};
+    rendre();
+  } catch (e) {
+    /* pont injoignable ou JSON casse : on garde l'affichage courant,
+       l'age de la mesure fera basculer en « PC ÉTEINT » tout seul */
+    rendre();
+  }
+}
+
+rendre();
+rafraichir();
+setInterval(rafraichir, PERIODE);
+setInterval(rendre, 1000);                   // l'age de la mesure avance chaque seconde
+</script>
+</body>
+</html>

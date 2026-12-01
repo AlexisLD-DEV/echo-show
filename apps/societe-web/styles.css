@@ -1,0 +1,416 @@
+* {
+  box-sizing: border-box;
+}
+
+:root {
+  --blue: #2b6fd6;
+  --muted: #5f6b7d;
+  --line: #e1e5eb;
+  color: #12161d;
+  background: #f6f7f9;
+  font: 15px/1.5 -apple-system,"Segoe UI",Roboto,sans-serif;
+}
+
+body {
+  margin: 0;
+}
+
+header {
+  height: 70px;
+  background: white;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 2.2vw;
+  color: var(--muted);
+}
+
+header strong {
+  font-size: 22px;
+  letter-spacing: -.8px;
+  color: #12161d;
+}
+
+.mark {
+  background: var(--blue);
+  color: white;
+  border-radius: 9px;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  font-size: 24px;
+}
+
+.divider {
+  height: 20px;
+  border-left: 1px solid var(--line);
+}
+
+main {
+  display: grid;
+  grid-template-columns: minmax(265px, .95fr) minmax(0,2fr) minmax(215px,.8fr);
+  align-items: start;
+  gap: 18px;
+  padding: 24px 2.2vw;
+}
+
+.panel {
+  min-width: 0;
+  padding: 20px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  box-shadow: 0 2px 8px #202d4405;
+  max-height: calc(100dvh - 118px);
+  overflow: auto;
+}
+
+h1,h2,h3,p {
+  margin: 0;
+}
+
+h2 {
+  font-size: 18px;
+  letter-spacing: -.45px;
+}
+
+h3,label {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.row,.meter,.counter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.config form>label {
+  display: block;
+  margin: 18px 0 6px;
+}
+
+textarea,select,button {
+  font: inherit;
+  color: inherit;
+}
+
+textarea,select {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 7px;
+  width: 100%;
+}
+
+textarea {
+  resize: vertical;
+  min-height: 54px;
+}
+
+.chips {
+  display: flex;
+  gap: 5px;
+  overflow: auto;
+  padding: 4px 0 10px;
+}
+
+.chips button,#status,.history output {
+  border-radius: 20px;
+  background: #f2f5f8;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 4px 10px;
+  white-space: nowrap;
+}
+
+button {
+  border: 1px solid var(--line);
+  background: white;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+button:hover {
+  background: #eff4fc;
+}
+
+button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.counter button {
+  width: 28px;
+  height: 28px;
+}
+
+.seat {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 8px 10px;
+  margin-top: 7px;
+  display: grid;
+  grid-template-columns: 9px minmax(0,1fr);
+  column-gap: 8px;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  margin-top: 9px;
+}
+
+.seat>div {
+  min-width: 0;
+}
+
+.name {
+  font-weight: 700;
+  border: 0;
+  padding: 0;
+}
+
+.role,.model {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.model {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.model-select {
+  font-size: 12px;
+  padding: 3px 5px;
+  margin-top: 3px;
+}
+
+.primary {
+  background: var(--blue);
+  color: white;
+  width: 100%;
+  padding: 10px 14px;
+  font-weight: 650;
+  margin-top: 12px;
+  border: 0;
+  display: flex;
+  justify-content: space-between;
+}
+
+.primary:hover {
+  background: #245fb8;
+}
+
+.live {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - 118px);
+  padding: 24px;
+}
+
+.live h1 {
+  font-size: clamp(29px,2.8vw,46px);
+  line-height: 1.12;
+  letter-spacing: -.045em;
+  margin: 22px 0;
+  overflow-wrap: anywhere;
+}
+
+.meter {
+  justify-content: flex-start;
+  color: var(--muted);
+  font-size: 12px;
+  padding-bottom: 15px;
+  border-bottom: 1px solid var(--line);
+}
+
+progress {
+  width: 90px;
+  height: 5px;
+  accent-color: var(--blue);
+}
+
+#stop {
+  margin-left: auto;
+  padding: 4px 12px;
+}
+
+#notice {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+#notice:not(:empty) {
+  margin-top: 10px;
+}
+
+#thread {
+  min-height: 90px;
+  overflow: auto;
+  flex: 1;
+  padding: 12px 0;
+}
+
+.empty {
+  text-align: center;
+  display: grid;
+  align-content: center;
+  height: 100%;
+  color: var(--muted);
+}
+
+.empty span {
+  color: #a6bedf;
+  font: 68px/.8 Georgia;
+}
+
+.empty p {
+  font-size: 14px;
+  margin-top: 5px;
+}
+
+.bubble {
+  padding: 14px 16px;
+  border-radius: 4px 13px 13px;
+  background: #f6f7f9;
+  margin: 4px 4% 12px 0;
+  animation: appear .23s ease-out;
+  overflow-wrap: anywhere;
+}
+
+.by {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.bubble p {
+  margin-top: 5px;
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+#summary {
+  background: #edf4ff;
+  border-left: 3px solid var(--blue);
+  border-radius: 6px;
+  padding: 14px;
+  margin: 14px 0 0;
+  overflow: auto;
+  max-height: 48%;
+  flex-shrink: 0;
+}
+
+#summary p {
+  margin-top: 6px;
+}
+
+#summary b {
+  font-size: 10px;
+  letter-spacing: .08em;
+  color: #295b9e;
+  margin-right: 8px;
+}
+
+.entry {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 14px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  overflow-wrap: anywhere;
+}
+
+.entry[aria-current=true] {
+  background: #f1f6ff;
+}
+
+.entry small,.entry p,.hint {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 4px;
+}
+
+.entry p {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.hint {
+  margin-top: 16px;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media(prefers-reduced-motion:reduce) {
+  .bubble {
+    animation: none;
+  }
+}
+
+@media(max-width:1099px) {
+  main {
+    grid-template-columns: minmax(250px,1fr) minmax(0,2fr);
+  }
+  .history {
+    grid-column: 2;
+  }
+  .config {
+    grid-row: span 2;
+  }
+}
+
+@media(max-width:740px) {
+  main {
+    display: flex;
+    flex-direction: column;
+    padding: 12px;
+  }
+  .panel {
+    width: 100%;
+    max-height: none;
+  }
+  .live {
+    height: 75dvh;
+  }
+  header {
+    padding: 0 16px;
+  }
+}
+
+/* retouche : les sujets suggérés passent à la ligne au lieu de défiler dans une barre */
+.chips {
+  flex-wrap: wrap;
+  overflow: visible;
+  padding-bottom: 2px;
+}
+
+.chips button {
+  cursor: pointer;
+}
+

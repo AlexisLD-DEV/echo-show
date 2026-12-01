@@ -1,0 +1,764 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Grimpeur</title>
+<style>
+  /* Écran 1 bit : aucune couleur hors des quatre teintes, aucun défilement. */
+  html, body {
+    margin:0; height:100%; overflow:hidden; background:#0f380f;
+    touch-action:none; user-select:none; -webkit-user-select:none;
+    -webkit-tap-highlight-color:transparent; -webkit-touch-callout:none;
+    overscroll-behavior:none;
+  }
+  #ecran {
+    position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
+    display:block;
+    image-rendering:pixelated;
+    image-rendering:-moz-crisp-edges;
+    image-rendering:crisp-edges;
+    background:#9bbc0f;
+  }
+</style>
+</head>
+<body>
+<canvas id="ecran"></canvas>
+<script>
+(function () {
+  "use strict";
+
+  /* =====================================================================
+     GRIMPEUR — ascension sans fin, écran interne 160x80, quatre teintes.
+     Le grimpeur monte tout seul : il alterne les prises, la caméra monte,
+     les prises défilent vers le bas. On ne meurt jamais : on glisse.
+     ===================================================================== */
+
+  /* ------------------------------ l'écran ------------------------------ */
+  var L = 160, H = 80;                       /* matrice logique */
+  var ENCRE  = "#0f380f";                    /* 0 : la plus sombre */
+  var PIERRE = "#306230";                    /* 1 */
+  var MOUSSE = "#8bac0f";                    /* 2 */
+  var CLAIR  = "#9bbc0f";                    /* 3 : la plus claire */
+  var TEINTES = [ENCRE, PIERRE, MOUSSE, CLAIR];
+
+  var CLE  = new URLSearchParams(location.search).get("k") || "";
+  var BASE = location.pathname.replace(/\/apps\/.*$/, "").replace(/\/$/, "");
+  var URL_KV = BASE + "/a/" + CLE + "/kv/grimpeur";
+
+  var cv = document.getElementById("ecran");
+  var ctx = cv.getContext("2d");
+  var ECHELLE = 6;
+
+  /* --------------------- couche de dessin (pixels nets) ----------------
+     Toute la scène passe par R(). Les coordonnées sont arrondies (aucun
+     demi-pixel, donc aucun antialiasing) et rognées au cadre : pas un
+     pixel ne peut sortir des 160x80. DBG compte ce qui a été rogné ou
+     écarté, pour que les tests puissent le vérifier.                      */
+  var DBG = { appels: 0, rognes: 0, ecartes: 0, teintes: {} };
+
+  function R(x, y, w, h, c) {
+    x = Math.round(x); y = Math.round(y); w = Math.round(w); h = Math.round(h);
+    if (w <= 0 || h <= 0) return;
+    var rogne = false;
+    if (x < 0)        { w += x; x = 0; rogne = true; }
+    if (y < 0)        { h += y; y = 0; rogne = true; }
+    if (x + w > L)    { w = L - x; rogne = true; }
+    if (y + h > H)    { h = H - y; rogne = true; }
+    if (w <= 0 || h <= 0) { DBG.ecartes++; return; }
+    if (rogne) DBG.rognes++;
+    DBG.appels++;
+    DBG.teintes[c] = (DBG.teintes[c] || 0) + 1;
+    ctx.fillStyle = c;
+    ctx.fillRect(x, y, w, h);
+  }
+
+  /* --------------------------- cadrage entier --------------------------
+     Le facteur d'échelle est ENTIER : 160x80 -> 960x480 à ×6. Recalculé
+     au chargement et à chaque redimensionnement.                         */
+  function cadrer() {
+    var dw = window.innerWidth  || L;
+    var dh = window.innerHeight || H;
+    var k = Math.floor(Math.min(dw / L, dh / H));
+    if (!isFinite(k) || k < 1) k = 1;
+    if (k > 12) k = 12;                       /* borne mémoire (1 Go de RAM) */
+    if (k === ECHELLE && cv.width === L * k) return;
+    ECHELLE = k;
+    cv.width  = L * k;
+    cv.height = H * k;
+    if (cv.style) { cv.style.width = (L * k) + "px"; cv.style.height = (H * k) + "px"; }
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+  }
+
+  /* ------------------------- police 3x5 de l'écran --------------------
+     Chaque ligne est un masque de 3 bits (bit 2 = colonne de gauche).    */
+  var GLYPHES = {
+    "0": [7, 5, 5, 5, 7], "1": [2, 6, 2, 2, 7], "2": [7, 1, 7, 4, 7],
+    "3": [7, 1, 7, 1, 7], "4": [5, 5, 7, 1, 1], "5": [7, 4, 7, 1, 7],
+    "6": [7, 4, 7, 5, 7], "7": [7, 1, 2, 2, 2], "8": [7, 5, 7, 5, 7],
+    "9": [7, 5, 7, 1, 7],
+    "M": [5, 7, 7, 5, 5], "H": [5, 5, 7, 5, 5], "I": [7, 2, 2, 2, 7],
+    "C": [7, 4, 4, 4, 7], "R": [7, 5, 7, 6, 5], " ": [0, 0, 0, 0, 0]
+  };
+
+  function texte(txt, x, y, s, coul) {
+    for (var n = 0; n < txt.length; n++) {
+      var g = GLYPHES[txt.charAt(n)];
+      if (g) {
+        for (var r = 0; r < 5; r++) {
+          var bits = g[r], c = 0;
+          while (c < 3) {
+            if (bits & (4 >> c)) {
+              var len = 1;
+              while (c + len < 3 && (bits & (4 >> (c + len)))) len++;
+              R(x + c * s, y + r * s, len * s, s, coul);
+              c += len;
+            } else c++;
+          }
+        }
+      }
+      x += 4 * s;
+    }
+  }
+
+  /* ------------------- le monde : tranches déterministes ----------------
+     Une prise n'existe qu'en fonction de (graine, indice) : la tour est
+     infinie, reproductible, et on peut reprendre l'ascension à n'importe
+     quelle hauteur sans avoir à générer tout ce qui précède.             */
+  var PAS = 11;           /* px de monde par mètre (pas vertical moyen) */
+  var ANCRE = 44;         /* y écran de référence du grimpeur */
+
+  function melange(a, b) {
+    var h = (a | 0) ^ Math.imul(b | 0, 0x9e3779b1);
+    h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
+    h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+    return (h ^ (h >>> 16)) >>> 0;
+  }
+  function unite(a, b) { return melange(a, b) / 4294967296; }
+
+  /* hauteur monde (px), strictement croissante : le pas fait 7 à 11 px */
+  function mondeY(i) { return i * PAS + (melange(G.graine, i * 7 + 3) % 3); }
+  /* côté : alternance stricte, avec un décalage par paquets de 4 prises
+     (de temps en temps deux prises du même côté, donc un saut plus long) */
+  function cote(i) { return (i + (melange(G.graine, Math.floor(i / 4) * 31 + 11) & 1)) & 1; }
+  function doree(i) { return i > 0 && i % 25 === 0; }
+  function fragile(i) { return i > 2 && !doree(i) && (melange(G.graine, i * 13 + 5) % 100) < 8; }
+
+  /* ------------------------------ l'état ------------------------------ */
+  var G = {
+    graine: (Date.now() % 100000) | 0,
+    n: 0,              /* niveau de la prise tenue */
+    vise: 1,           /* niveau visé (en vol) */
+    hauteur: 0,        /* mètres grimpés (monte seule, peut glisser) */
+    record: 0,         /* meilleure hauteur */
+    rates: 0,          /* prises ratées (cassées) */
+    cris: 3,           /* jetons de cri (3/minute) */
+    crisT: 0,
+    force: -1,         /* côté forcé par un tap (-1 : aucun) */
+    forceSaut: false,
+    press: 0,          /* sauts accélérés restants après un cri */
+    bonusT: 0,         /* durée d'affichage de la prise bonus */
+    refus: 0,          /* rappel « plus de cri » */
+    phase: "pause",    /* pause | saut | glisse */
+    t: 0,
+    duree: 0.30,
+    glissePx: 0,
+    glisseDe: 0,
+    prochainRate: 0,
+    cassees: {},
+    camY: 0,
+    temps: 0
+  };
+
+  function adoucir(t) { return t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t); }
+
+  /* hauteur monde du grimpeur à l'instant présent */
+  function mondeYPos() {
+    if (G.phase === "saut") {
+      var a = mondeY(G.n), b = mondeY(G.vise);
+      return a + (b - a) * adoucir(G.t);
+    }
+    if (G.phase === "glisse") return mondeY(G.glisseDe) - G.glissePx * adoucir(G.t);
+    return mondeY(G.n);
+  }
+  function ecranY(w) { return ANCRE - (w - G.camY); }   /* la caméra monte : y augmente */
+
+  /* --------------------------- la mécanique --------------------------- */
+  function demarrerSaut() {
+    var cible, force = (G.force === 0 || G.force === 1);
+    if (force) {
+      cible = G.n + 1;                                  /* la prise la plus proche du côté demandé */
+      for (var k = 1; k <= 3; k++) { if (cote(G.n + k) === G.force) { cible = G.n + k; break; } }
+    } else {
+      cible = G.n + 1;
+    }
+    while (G.cassees[cible]) cible++;                    /* on ne ré-attrape pas un moignon */
+    G.forceSaut = force;
+    G.force = -1;
+    G.vise = cible;
+    G.duree = 0.24 + 0.05 * (cible - G.n);               /* un saut plus long dure plus longtemps */
+    if (G.press > 0) G.duree *= 0.72;
+    G.phase = "saut";
+    G.t = 0;
+  }
+
+  function atterrir() {
+    var gain = (mondeY(G.vise) - mondeY(G.n)) / PAS;
+    if (G.forceSaut) gain *= 1.5;                        /* +50 % sur un saut forcé */
+    if (doree(G.n))  gain *= 2;                          /* la prise dorée vaut le double */
+    G.hauteur += gain;
+    G.n = G.vise;
+    if (G.hauteur > G.record) G.record = G.hauteur;
+    if (G.press > 0) G.press--;
+
+    /* la prise casse parfois : on glisse de quelques mètres, jamais de mort */
+    if (fragile(G.n) && !G.cassees[G.n] && G.temps > G.prochainRate) {
+      G.cassees[G.n] = 1;
+      G.rates++;
+      G.prochainRate = G.temps + 6.0;
+      G.glissePx = 14 + (melange(G.graine, G.n * 17 + 1) % 9);
+      G.glisseDe = G.n;
+      G.phase = "glisse";
+      G.t = 0;
+      G.duree = 0.40;
+      poussiere(8);
+      return;
+    }
+    G.phase = "pause";
+    G.t = 0;
+    G.duree = G.press > 0 ? 0.03 : 0.10 + 0.06 * unite(G.graine, G.n);
+  }
+
+  function finGlisse() {
+    var cible = mondeY(G.glisseDe) - G.glissePx;
+    var j = G.glisseDe;
+    while (j > 0 && mondeY(j) > cible) j--;
+    G.hauteur = Math.max(0, G.hauteur - (mondeY(G.glisseDe) - mondeY(j)) / PAS);
+    G.n = j;
+    for (var c in G.cassees) { if (+c < G.n - 10) delete G.cassees[c]; }
+    G.phase = "pause";
+    G.t = 0;
+    G.duree = 0.20;
+  }
+
+  function cri() {
+    if (G.cris < 1) { G.refus = 0.9; return; }
+    G.cris -= 1;
+    G.press = 3;                     /* trois sauts accélérés */
+    G.bonusT = 0.9;                  /* la prise bonus apparaît juste au-dessus */
+    G.hauteur += 1.5;
+    if (G.hauteur > G.record) G.record = G.hauteur;
+    poussiere(6);
+  }
+
+  /* --------------------- décor : vent et poussières ------------------- */
+  var VENT = [];
+
+  /* poussière lumineuse du ciel : donne une profondeur et évite l'aplat vert */
+  var ETOILES = (function () {                 /* générateur local : melange() est déclaré plus bas */
+    var t = [], i, g = 0x5A17B3;
+    function r() {
+      g = (g * 1103515245 + 12345) & 0x7fffffff;
+      return g / 0x7fffffff;
+    }
+    for (i = 0; i < 34; i++) {
+      t.push({ x: Math.floor(r() * L), y: Math.floor(r() * H), b: r() > 0.55 });
+    }
+    return t;
+  }());
+  (function () {
+    for (var i = 0; i < 16; i++) {
+      var droite = i % 2 === 0;
+      VENT.push({
+        x: droite ? 116 + (i * 13) % 40 : 3 + (i * 17) % 40,
+        y: (i * 7 + 3) % H,
+        v: 5 + (i % 4) * 2,
+        l: 1 + (i % 3)
+      });
+    }
+  })();
+
+  var POUSSIERES = [];
+
+  function poussiere(nb) {
+    var p = posGrimpeur();
+    for (var i = 0; i < nb; i++) {
+      if (POUSSIERES.length > 40) POUSSIERES.shift();
+      POUSSIERES.push({
+        x: p.x + 6, y: ecranY(p.w) + 4,
+        vx: (unite(G.temps * 97 + i, 3) - 0.5) * 22,
+        vy: -8 - unite(G.temps * 91 + i, 7) * 18,
+        vie: 0.5 + unite(i, G.n) * 0.4
+      });
+    }
+  }
+
+  function animerDecor(dt) {
+    var souffle = 1 + 0.35 * Math.sin(G.temps * 0.7);
+    for (var i = 0; i < VENT.length; i++) {
+      var m = VENT[i];
+      m.x += m.v * souffle * dt;
+      var fin = m.x > 70 ? 158 : 44;         /* les deux bandes de ciel */
+      if (m.x > fin) m.x = (m.x > 70) ? 116 : 2;
+    }
+    for (var j = POUSSIERES.length - 1; j >= 0; j--) {
+      var p = POUSSIERES[j];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += 26 * dt;
+      p.vie -= dt;
+      if (p.vie <= 0) POUSSIERES.splice(j, 1);
+    }
+  }
+
+  /* --------------------------- le pas de temps ------------------------ */
+  function update(dt) {
+    G.temps += dt;
+    if (G.cris < 3) G.cris = Math.min(3, G.cris + dt / 20);      /* un jeton toutes les 20 s */
+    if (G.bonusT > 0) G.bonusT = Math.max(0, G.bonusT - dt);
+    if (G.refus > 0) G.refus = Math.max(0, G.refus - dt);
+
+    if (G.phase === "saut") {
+      G.t += dt / G.duree;
+      if (G.t >= 1) { G.t = 1; atterrir(); }
+    } else if (G.phase === "glisse") {
+      G.t += dt / G.duree;
+      if (G.t >= 1) { G.t = 1; finGlisse(); }
+    } else {
+      G.t += dt / G.duree;
+      if (G.t >= 1) demarrerSaut();
+    }
+
+    animerDecor(dt);
+
+    /* la caméra suit le grimpeur en douceur : il monte, elle rattrape */
+    var cible = mondeYPos();
+    var k = 1 - Math.pow(0.0008, dt);
+    G.camY += (cible - G.camY) * k;
+    if (!isFinite(G.camY)) G.camY = cible;
+  }
+
+  /* ------------------------------ dessin ------------------------------ */
+  function posGrimpeur() {
+    var w = mondeYPos();
+    var c0 = cote(G.n);
+    var x = (c0 === 0) ? 37 : 110;          /* corps entier dans le ciel, mains sur la prise */
+    if (G.phase === "saut") {
+      var c1 = cote(G.vise);
+      if (c1 !== c0) x += ((c1 === 0 ? 37 : 110) - x) * adoucir(G.t);
+    }
+    return { w: w, x: x };
+  }
+
+  /* sprite 13x15 : les mains agrippent la prise, le corps pend dessous.
+     Tête trouée de deux yeux clairs, épaules larges, jambes écartées :
+     à ×6 ça fait 78x90 px à l'écran, une silhouette qu'on lit de loin.   */
+  var MASQUES = {
+    pose: [
+      "..#.......#..",
+      "..#.......#..",
+      "..##.....##..",
+      "...##...##...",
+      "....#####....",
+      "...#######...",
+      "...#.###.#...",
+      "...#######...",
+      "....#####....",
+      ".....###.....",
+      "..#########..",
+      "...#######...",
+      "...#######...",
+      "...##...##...",
+      "..##.....##.."
+    ],
+    saut: [
+      ".#.........#.",
+      "##.........##",
+      ".##.......##.",
+      "...##...##...",
+      "....#####....",
+      "...#######...",
+      "...#.###.#...",
+      "...#######...",
+      "....#####....",
+      ".....###.....",
+      "..#########..",
+      "...#######...",
+      "....#####....",
+      "....#...#....",
+      "...##...##..."
+    ]
+  };
+
+  /* on pré-calcule des segments horizontaux : ~14 appels par image */
+  function segments(masque) {
+    var out = [];
+    for (var y = 0; y < masque.length; y++) {
+      var ligne = masque[y], x = 0;
+      while (x < ligne.length) {
+        if (ligne.charAt(x) === "#") {
+          var len = 1;
+          while (x + len < ligne.length && ligne.charAt(x + len) === "#") len++;
+          out.push([x, y, len]);
+          x += len;
+        } else x++;
+      }
+    }
+    return out;
+  }
+  var SEG_POSE = segments(MASQUES.pose);
+  var SEG_SAUT = segments(MASQUES.saut);
+
+  /* contour d'un pixel autour du sprite : le grimpeur reste lisible même
+     quand il traverse la paroi sombre */
+  function contour(masque) {
+    var out = [], h = masque.length, w = masque[0].length;
+    function plein(x, y) {
+      if (y < 0 || y >= h || x < 0 || x >= w) return false;
+      return masque[y].charAt(x) === "#";
+    }
+    function bord(x, y) {
+      return !plein(x, y) && (plein(x - 1, y) || plein(x + 1, y) || plein(x, y - 1) || plein(x, y + 1));
+    }
+    for (var y = -1; y <= h; y++) {
+      var x = -1;
+      while (x <= w) {
+        if (bord(x, y)) {
+          var len = 1;
+          while (bord(x + len, y)) len++;
+          out.push([x, y, len]);
+          x += len;
+        } else x++;
+      }
+    }
+    return out;
+  }
+  var BORD_POSE = contour(MASQUES.pose);
+  var BORD_SAUT = contour(MASQUES.saut);
+
+  function grimpeur() {
+    var p = posGrimpeur();
+    var x = Math.round(p.x), y = Math.round(ecranY(p.w));
+    if (y < -14 || y >= H) return;
+    var saut = (G.phase === "saut");
+    var seg = saut ? SEG_SAUT : SEG_POSE;
+    var bord = saut ? BORD_SAUT : BORD_POSE;
+    var i, s;
+    for (i = 0; i < bord.length; i++) {
+      s = bord[i];
+      R(x + s[0], y + s[1], s[2], 1, ENCRE);
+    }
+    for (i = 0; i < seg.length; i++) {
+      s = seg[i];
+      R(x + s[0], y + s[1], s[2], 1, CLAIR);
+    }
+  }
+
+  function dessinerPrise(i, y) {
+    if (G.cassees[i]) {                              /* prise cassée : un moignon */
+      if (cote(i) === 0) R(44, y, 7, 2, ENCRE);
+      else               R(110, y, 7, 2, ENCRE);
+      return;
+    }
+    var gauche = cote(i) === 0;
+    if (doree(i)) {
+      /* prise dorée : inversée (bloc clair cerclé de sombre, cœur en creux),
+         largement plus large que les autres, et elle pulse.               */
+      var batt = (Math.floor(G.temps * 4) % 2) === 0;
+      var x0 = gauche ? 36 : 107;
+      var deb = batt ? 0 : 1;                        /* le bloc clair bat d'un pixel */
+      R(x0, y - 1, 17, 4, ENCRE);                    /* contour : lisible sur le ciel comme sur la pierre */
+      R(x0 + deb, y, 17 - 2 * deb, 2, MOUSSE);
+      R(x0 + 4, y, 9, 1, CLAIR);                     /* creux central clair */
+      return;
+    }
+    if (gauche) {
+      R(38, y, 15, 2, CLAIR);                        /* corps de la prise */
+      R(38, y, 15, 1, MOUSSE);                       /* arête : un cran plus sombre */
+      R(38, y + 2, 13, 1, ENCRE);                    /* dessous à l'ombre */
+      if (fragile(i)) R(45, y, 2, 1, ENCRE);         /* fêlure : elle va casser */
+    } else {
+      R(107, y, 15, 2, CLAIR);
+      R(107, y, 15, 1, MOUSSE);
+      R(109, y + 2, 13, 1, ENCRE);
+      if (fragile(i)) R(114, y, 2, 1, ENCRE);
+    }
+  }
+
+  function fond() {
+    R(0, 0, L, H, PIERRE);                           /* ciel : teinte moyenne, la tour sombre se détache */
+    var y, e;
+    for (e = 0; e < ETOILES.length; e++) {           /* poussière lumineuse, parallaxe lente */
+      var et = ETOILES[e];
+      var ey = ((et.y - G.camY * 0.12) % H + H) % H;
+      R(Math.round(et.x), Math.round(ey), 1, 1, (et.b) ? CLAIR : MOUSSE);
+    }
+
+    /* falaises lointaines, plus lentes que la tour (parallaxe) + frémissement */
+    var par = G.camY * 0.35;
+    var fremi = Math.sin(G.temps * 0.9) * 1.4;
+    for (y = 0; y < H; y += 2) {
+      var u = (y + par) / 11;
+      var g = 9 + 6 * Math.sin(u) + 3 * Math.sin(u * 2.3 + 1.7) + fremi;
+      var gl = Math.round(Math.max(3, g));
+      var dr = Math.round(Math.max(3, g * 0.8 + 4));
+      R(0, y, gl, 2, ENCRE);
+      R(L - dr, y, dr, 2, ENCRE);
+    }
+
+    /* le vent : des grains qui filent dans le ciel */
+    for (var i = 0; i < VENT.length; i++) {
+      var m = VENT[i];
+      R(Math.round(m.x), Math.round(m.y), m.l, 1, PIERRE);
+    }
+  }
+
+  function tour() {
+    R(50, 0, 61, H, ENCRE);                          /* le fût : la teinte la plus sombre */
+    R(50, 0, 1, H, ENCRE);                           /* arêtes */
+    R(110, 0, 1, H, ENCRE);
+
+    var off = G.camY % 7;
+    var y0 = (7 - off) % 7;
+    var band = 0, y;
+    for (y = y0; y < H; y += 7) {
+      R(51, y, 59, 1, PIERRE);                       /* joints horizontaux */
+      if (band % 2 === 0) {                          /* joints verticaux, un rang sur deux */
+        var d = (melange(G.graine, Math.floor((y + G.camY) / 7) * 19) % 56);
+        R(52 + d, y + 1, 1, 5, PIERRE);
+        R(52 + ((d + 28) % 56), y + 1, 1, 5, PIERRE);
+      }
+      band++;
+    }
+  }
+
+  function prises() {
+    /* fenêtre utile : mondeY(i) = 9i + 0..2, visible quand ecranY ∈ [-4, H+4] */
+    var i0 = Math.floor((G.camY - ANCRE - 6) / PAS);
+    if (i0 < 0) i0 = 0;
+    var i1 = Math.ceil((G.camY + (H - ANCRE) + 6) / PAS);
+    for (var i = i0; i <= i1; i++) {
+      var y = ecranY(mondeY(i));
+      if (y > -2 && y < H + 3) dessinerPrise(i, Math.round(y));
+      /* une bannière de loin en loin : le vent la fait claquer */
+      if (i % 40 === 0 && y > 6 && y < H - 2) {
+        var yy = Math.round(y) - 7;
+        R(111, yy, 1, 8, ENCRE);
+        var larg = 2 + ((Math.floor(G.temps * 3 + i) % 2) === 0 ? 2 : 1);
+        R(112, yy, larg, 1, ENCRE);
+        R(112, yy + 1, larg + 1, 1, MOUSSE);
+        R(112, yy + 2, larg, 1, ENCRE);
+      }
+    }
+  }
+
+  function hud() {
+    /* hauteur en chiffres de l'écran, échelle 2 (gros) */
+    var ht = String(Math.max(0, Math.floor(G.hauteur)));
+    if (ht.length > 4) ht = ht.slice(ht.length - 4);
+    texte(ht, 4, 4, 2, ENCRE);
+    texte("M", 4 + 4 * 2 * ht.length, 9, 1, ENCRE);
+
+    /* record en petit */
+    var rc = String(Math.max(0, Math.floor(G.record)));
+    if (rc.length > 4) rc = rc.slice(rc.length - 4);
+    texte("HI " + rc, 4, 17, 1, ENCRE);
+
+    /* cris restants (3 jetons) */
+    texte("CRI", 130, 4, 1, ENCRE);
+    var dispo = Math.floor(G.cris);
+    for (var k = 0; k < 3; k++) {
+      var px = 146 + k * 4, py = 4;
+      var plein = k < dispo;
+      if (G.refus > 0 && (Math.floor(G.refus * 8) % 2) === 0) plein = false;
+      if (plein) R(px, py, 3, 3, ENCRE);
+      else {
+        R(px, py, 3, 1, ENCRE);
+        R(px, py + 2, 3, 1, ENCRE);
+        R(px, py, 1, 3, ENCRE);
+        R(px + 2, py, 1, 3, ENCRE);
+      }
+    }
+
+    /* zones de tap : chevrons à gauche et à droite, point au centre */
+    var g = (G.force === 0) ? ENCRE : MOUSSE;
+    var d = (G.force === 1) ? ENCRE : MOUSSE;
+    R(6, 74, 4, 1, g); R(5, 73, 1, 3, g); R(4, 72, 1, 5, g);
+    R(150, 74, 4, 1, d); R(154, 73, 1, 3, d); R(155, 72, 1, 5, d);
+    R(79, 74, 2, 2, MOUSSE);
+
+    /* la prise bonus du cri : un losange clair cerclé de sombre */
+    if (G.bonusT > 0) {
+      var p = posGrimpeur();
+      var bx = Math.round(p.x + 6);
+      var by = Math.round(ecranY(p.w) - 10 - (1 - G.bonusT) * 5);
+      R(bx - 1, by - 1, 3, 1, ENCRE);
+      R(bx - 2, by, 5, 1, ENCRE);
+      R(bx - 1, by + 1, 3, 1, ENCRE);
+      R(bx, by, 1, 1, CLAIR);
+    }
+  }
+
+  function poussieres() {
+    for (var i = 0; i < POUSSIERES.length; i++) {
+      var p = POUSSIERES[i];
+      R(Math.round(p.x), Math.round(p.y), 1, 1, ENCRE);
+    }
+  }
+
+  function dessiner() {
+    fond();
+    tour();
+    prises();
+    grimpeur();
+    poussieres();
+    hud();
+  }
+
+  /* ----------------------------- persistance -------------------------- */
+  var enCours = false, dernierSauver = Date.now();
+
+  function instantane() {
+    return JSON.stringify({
+      highScore: Math.floor(G.record),
+      hauteurSession: Math.floor(G.hauteur),
+      prisesRates: G.rates,
+      cris: Math.round(G.cris * 100) / 100,
+      crisT: Date.now(),
+      graine: G.graine
+    });
+  }
+
+  function sauver() {
+    if (!CLE || enCours) return;
+    enCours = true;
+    try {
+      fetch(URL_KV, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: instantane()
+      }).catch(function () {}).then(function () { enCours = false; });
+    } catch (e) { enCours = false; }
+  }
+
+  function sauverSync() {
+    if (!CLE) return;
+    try {
+      var corps = instantane();
+      if (navigator.sendBeacon) {
+        navigator.sendBeacon(URL_KV, new Blob([corps], { type: "application/json" }));
+      } else { sauver(); }
+    } catch (e) {}
+  }
+
+  function appliquer(d) {
+    if (!d || typeof d !== "object") return;
+    var g = Number(d.graine);
+    if (isFinite(g) && g > 0) G.graine = Math.abs(Math.floor(g)) % 2147483647;
+
+    var hs = Number(d.highScore);
+    if (isFinite(hs) && hs > G.record) G.record = Math.floor(hs);
+
+    var h = Number(d.hauteurSession);
+    if (isFinite(h) && h > 0) {
+      G.hauteur = h;
+      if (G.hauteur > G.record) G.record = G.hauteur;
+      G.n = Math.max(0, Math.round(h));
+      G.vise = G.n + 1;
+      G.camY = mondeY(G.n);
+      G.phase = "pause";
+      G.t = 0;
+      G.duree = 0.4;
+    }
+
+    var r = Number(d.prisesRates);
+    if (isFinite(r) && r >= 0) G.rates = Math.floor(r);
+
+    var c = Number(d.cris);
+    if (isFinite(c)) {
+      var t0 = Number(d.crisT), ecoule = 0;
+      if (isFinite(t0) && t0 > 0) ecoule = Math.max(0, (Date.now() - t0) / 20000);
+      G.cris = Math.min(3, Math.max(0, c) + ecoule);
+    }
+  }
+
+  function charger() {
+    if (!CLE) return;                     /* sans clé, on joue quand même : démarrage non bloquant */
+    var ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    var minuteur = setTimeout(function () { if (ctrl) ctrl.abort(); }, 2500);
+    fetch(URL_KV, { cache: "no-store", signal: ctrl ? ctrl.signal : undefined })
+      .then(function (r) { return r.ok ? r.text() : ""; })
+      .then(function (txt) {
+        clearTimeout(minuteur);
+        if (!txt || !txt.trim() || txt.trim() === "{}") return;
+        appliquer(JSON.parse(txt));
+      })
+      .catch(function () { clearTimeout(minuteur); });
+  }
+
+  /* ------------------------------ le tactile -------------------------- */
+  function tap(ev) {
+    ev.preventDefault();
+    var r = cv.getBoundingClientRect();
+    var x = (ev.clientX - r.left) / (r.width  || 1);
+    var y = (ev.clientY - r.top)  / (r.height || 1);
+    if (y < 0 || y > 1) return;
+    if (x < 1 / 3)      { G.force = 0; G.refus = 0; }
+    else if (x > 2 / 3) { G.force = 1; G.refus = 0; }
+    else                { cri(); }
+  }
+
+  cv.addEventListener("pointerdown", tap, { passive: false });
+  cv.addEventListener("touchstart", function (ev) { ev.preventDefault(); }, { passive: false });
+  window.addEventListener("pagehide", sauverSync);
+  window.addEventListener("beforeunload", sauverSync);
+  window.addEventListener("resize", cadrer);
+  window.addEventListener("orientationchange", cadrer);
+
+  /* ------------------------------- boucle ----------------------------- */
+  var PAS_T = 1 / 30, dernier = 0, acc = 0;
+
+  function boucle(ts) {
+    requestAnimationFrame(boucle);
+    var t = ts / 1000;
+    if (!dernier) dernier = t;
+    var dt = t - dernier;
+    dernier = t;
+    if (!isFinite(dt) || dt < 0) dt = 0;
+    if (dt > 0.5) dt = 0.5;
+    acc += dt;
+    var garde = 0;
+    while (acc >= PAS_T && garde < 4) { update(PAS_T); acc -= PAS_T; garde++; }
+    if (garde >= 4) acc = 0;
+    dessiner();
+    var maintenant = Date.now();
+    if (maintenant - dernierSauver > 20000) { dernierSauver = maintenant; sauver(); }
+  }
+
+  /* ------------------------- point d'entrée --------------------------- */
+  G.camY = mondeY(0);
+  G.vise = 1;
+  cadrer();
+  charger();                       /* non bloquant : on dessine tout de suite */
+  requestAnimationFrame(boucle);
+
+  /* petite fenêtre de contrôle, utile aux vérifications automatiques */
+  window.__grim = {
+    etat: function () {
+      return {
+        hauteur: G.hauteur, record: G.record, n: G.n, camY: G.camY,
+        phase: G.phase, rates: G.rates, cris: G.cris, cote: cote(G.n),
+        prises: G.rates
+      };
+    },
+    dbg: DBG,
+    monde: function (i) { return { y: mondeY(i), cote: cote(i), doree: doree(i), fragile: fragile(i) }; },
+    pas: function (dt) { update(dt == null ? PAS_T : dt); },
+    dessine: dessiner,
+    tap: function (x, y) { tap({ preventDefault: function () {}, clientX: x, clientY: y }); }
+  };
+})();
+</script>
+</body>
+</html>

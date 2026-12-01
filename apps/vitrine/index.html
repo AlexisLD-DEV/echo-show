@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Vitrine</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #070a10; touch-action: none; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  #fond {
+    position: fixed; inset: 0;
+    background: radial-gradient(120% 90% at 30% 20%, #1b2436 0%, #0e1420 45%, #06080d 100%);
+    animation: souffle 18s ease-in-out infinite;
+  }
+  #fond:after {                       /* voile chaud, très discret */
+    content: ""; position: absolute; inset: 0;
+    background: radial-gradient(70% 60% at 80% 85%, rgba(232,185,106,.10), transparent 70%);
+  }
+  @keyframes souffle {
+    0%, 100% { filter: brightness(1); }
+    50% { filter: brightness(1.14); }
+  }
+  #grain {
+    position: fixed; inset: 0; pointer-events: none; opacity: .05; mix-blend-mode: screen;
+    background-image: radial-gradient(#fff 0.5px, transparent 0.6px);
+    background-size: 3px 3px;
+  }
+
+  /* ---------- texte ---------- */
+  #texte {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    padding: 46px 68px; opacity: 0; transition: opacity .8s ease;
+  }
+  #texte.vu { opacity: 1; }
+  #phrase {
+    font-family: Georgia, "Times New Roman", serif;
+    color: #f6f1e7; text-align: center; line-height: 1.18;
+    letter-spacing: .1px;
+    text-shadow: 0 2px 30px rgba(0,0,0,.6), 0 0 60px rgba(232,185,106,.12);
+  }
+  .mot {
+    display: inline-block; opacity: 0;
+    transform: translateY(16px) scale(.985);
+    filter: blur(9px);
+    animation: arrivee .85s cubic-bezier(.2,.7,.2,1) forwards;
+  }
+  @keyframes arrivee {
+    to { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+  }
+  #phrase.derive { animation: derive 22s ease-in-out infinite alternate; }
+  @keyframes derive {
+    from { transform: translate3d(-6px, 3px, 0); }
+    to   { transform: translate3d(6px, -4px, 0); }
+  }
+
+  /* ---------- photos ---------- */
+  #photo { position: fixed; inset: 0; opacity: 0; transition: opacity .9s ease; }
+  #photo.vu { opacity: 1; }
+  #photo img {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    object-fit: contain;              /* la photo entière, jamais rognée */
+    background: #05070b;
+    opacity: 0; transition: opacity .9s ease;
+  }
+  #photo img.vu { opacity: 1; }
+  #photo img.kb { animation: kenburns 9s ease-out forwards; }
+  @keyframes kenburns {
+    from { transform: scale(1.0) translate3d(0,0,0); }
+    to   { transform: scale(1.035) translate3d(-0.7%, -0.5%, 0); }   /* à peine perceptible */
+  }
+  #photo:after {                      /* vignettage : la photo se fond dans l'écran */
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    box-shadow: inset 0 0 70px 8px rgba(4,6,10,.55);
+  }
+  #legende {
+    position: fixed; left: 0; right: 0; bottom: 46px; padding: 0 54px;
+    font-family: Georgia, "Times New Roman", serif; font-size: 26px; line-height: 1.25;
+    color: #f6f1e7; text-align: center; text-shadow: 0 2px 18px rgba(0,0,0,.9);
+    opacity: 0; transition: opacity .7s ease;
+  }
+  #legende.vu { opacity: 1; }
+
+  /* ---------- vocal ---------- */
+  #vocal {
+    position: fixed; inset: 0; display: none; flex-direction: column;
+    align-items: center; justify-content: center; gap: 26px; opacity: 0;
+    transition: opacity .6s ease;
+  }
+  #vocal.vu { display: flex; opacity: 1; }
+  #bouton {
+    position: relative; width: 148px; height: 148px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #f2d6a4, #e0a954 55%, #b8842f 100%);
+    box-shadow: 0 18px 50px rgba(224,169,84,.32), inset 0 -6px 18px rgba(0,0,0,.25);
+    display: flex; align-items: center; justify-content: center;
+    border: 0; cursor: pointer;
+    animation: respire 3.4s ease-in-out infinite;
+  }
+  @keyframes respire {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.045); }
+  }
+  #bouton:before, #bouton:after {      /* ondes concentriques */
+    content: ""; position: absolute; inset: -14px; border-radius: 50%;
+    border: 2px solid rgba(232,185,106,.32);
+    animation: onde 3.4s ease-out infinite;
+  }
+  #bouton:after { animation-delay: 1.7s; }
+  @keyframes onde {
+    0% { transform: scale(.92); opacity: .75; }
+    100% { transform: scale(1.5); opacity: 0; }
+  }
+  #triangle {
+    width: 0; height: 0; margin-left: 10px;
+    border-left: 42px solid #1a1206; border-top: 26px solid transparent;
+    border-bottom: 26px solid transparent;
+  }
+  #carres { display: none; gap: 7px; }
+  #carres span { width: 8px; height: 34px; border-radius: 2px; background: #1a1206; }
+  #vocal.lecture #triangle { display: none; }
+  #vocal.lecture #carres { display: flex; }
+  #barres { display: flex; align-items: flex-end; gap: 4px; height: 46px; }
+  #barres i {
+    width: 5px; height: 6px; border-radius: 3px;
+    background: linear-gradient(180deg, #f2d6a4, #c8912f);
+    transition: height .12s linear;
+  }
+  #duree { font: 500 17px/1 "Helvetica Neue", Arial, sans-serif; color: #cdbfa6; letter-spacing: .06em; }
+
+  /* ---------- filet de temps ---------- */
+  #filet {
+    position: fixed; left: 0; bottom: 0; height: 3px; width: 100%;
+    background: rgba(232,185,106,.14);
+  }
+  #filet b {
+    display: block; height: 100%; width: 100%;
+    background: linear-gradient(90deg, #e8b96a, #f4d9a4);
+    transform-origin: left center;
+  }
+  #aide {
+    position: fixed; left: 26px; bottom: 22px;
+    font: 400 13px/1 "Helvetica Neue", Arial, sans-serif; letter-spacing: .08em;
+    color: rgba(246,241,231,.42); opacity: 0; transition: opacity .9s ease; pointer-events: none;
+  }
+  #aide.vu { opacity: 1; }
+  #vide {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: #56617a; font: 400 20px/1.4 "Helvetica Neue", Arial, sans-serif; text-align: center;
+  }
+</style>
+</head>
+<body>
+<div id="fond"></div>
+<div id="grain"></div>
+
+<div id="texte"><div id="phrase"></div></div>
+<div id="photo"></div>
+<div id="legende"></div>
+
+<div id="vocal">
+  <button id="bouton" aria-label="Lire le message vocal">
+    <div id="triangle"></div>
+    <div id="carres"><span></span><span></span><span></span></div>
+  </button>
+  <div id="barres"></div>
+  <div id="duree">message vocal</div>
+</div>
+
+<div id="vide">envoie un texte, une photo ou un vocal sur le canal</div>
+<div id="aide">touche l'écran pour fermer</div>
+<div id="filet"><b id="restant"></b></div>
+
+<script>
+(function () {
+  var CLE = new URLSearchParams(location.search).get("k") || "";
+  var BASE = location.pathname.replace(/\/apps\/.*$/, "").replace(/\/$/, "");
+  var DUREE = 120;                                   // secondes par envoi
+  var elTexte = document.getElementById("texte"),
+      elPhrase = document.getElementById("phrase"),
+      elPhoto = document.getElementById("photo"),
+      elLegende = document.getElementById("legende"),
+      elVocal = document.getElementById("vocal"),
+      elBouton = document.getElementById("bouton"),
+      elBarres = document.getElementById("barres"),
+      elDuree = document.getElementById("duree"),
+      elFilet = document.getElementById("restant"),
+      elVide = document.getElementById("vide"),
+      elAide = document.getElementById("aide");
+
+  var audio = new Audio();
+  var etat = { lot: null, finLot: 0, queue: [], vus: {}, boucle: null, ferme: false };
+  var bus = [];
+  for (var b = 0; b < 26; b++) { var i = document.createElement("i"); elBarres.appendChild(i); bus.push(i); }
+
+  function url(v) { return v.indexOf("media/") === 0 ? (BASE + "/a/" + CLE + "/" + v) : v; }
+
+  function montrerTexte(t) {
+    elPhrase.innerHTML = "";
+    elPhrase.style.fontSize = tailleTexte(t);
+    var mots = t.split(/\s+/).filter(Boolean);
+    mots.forEach(function (m, k) {
+      var sp = document.createElement("span");
+      sp.className = "mot";
+      sp.textContent = m + (k < mots.length - 1 ? "\u00a0" : "");
+      sp.style.animationDelay = Math.min(2200, k * 85) + "ms";
+      elPhrase.appendChild(sp);
+    });
+    elPhrase.classList.add("derive");
+    elTexte.classList.add("vu");
+  }
+  function tailleTexte(t) {
+    var n = t.length;
+    var px = n < 40 ? 62 : n < 90 ? 48 : n < 160 ? 36 : n < 260 ? 28 : 22;
+    if (n > 420) px = 18;
+    return px + "px";
+  }
+
+  function scenePhotos(imgs, texte) {
+    elPhoto.innerHTML = "";
+    var couches = [];
+    for (var k = 0; k < 2; k++) {
+      var im = document.createElement("img");
+      im.alt = "";
+      elPhoto.appendChild(im);
+      couches.push(im);
+    }
+    elPhoto.classList.add("vu");
+    if (texte) { elLegende.textContent = texte; elLegende.classList.add("vu"); }
+    var actif = 0, k = 0;
+    function avance() {
+      var c = couches[actif ^ 1];
+      c.className = "";
+      c.src = imgs[k % imgs.length];
+      c.onload = function () {
+        c.classList.add("vu", "kb");
+        couches[actif].classList.remove("vu", "kb");
+        actif = actif ^ 1;
+        k++;
+      };
+    }
+    avance();
+    if (imgs.length > 1) etat.boucle = setInterval(avance, 6200);
+  }
+
+  function sceneVocal(item) {
+    elVocal.classList.add("vu");
+    audio.src = url(item.v);
+    elDuree.textContent = item.s ? "message vocal \u00b7 " + Math.round(item.s) + " s" : "message vocal";
+    elBouton.onclick = function () {
+      if (audio.paused) { audio.play(); } else { audio.pause(); }
+    };
+    audio.onplay = function () { elVocal.classList.add("lecture"); anime(); };
+    audio.onpause = function () { elVocal.classList.remove("lecture"); calme(); };
+    audio.onended = function () { elVocal.classList.remove("lecture"); calme(); audio.currentTime = 0; };
+    audio.onerror = function () { elDuree.textContent = "lecture impossible sur cet appareil"; };
+    var t = 0;
+    function anime() {
+      t = setInterval(function () {
+        for (var k = 0; k < bus.length; k++) {
+          var h = 6 + Math.abs(Math.sin(Date.now() / 220 + k * 0.9)) * 30 * (0.5 + Math.random());
+          bus[k].style.height = Math.min(46, h) + "px";
+        }
+      }, 110);
+    }
+    function calme() {
+      clearInterval(t);
+      for (var k = 0; k < bus.length; k++) bus[k].style.height = "6px";
+    }
+  }
+
+  function cacher() {
+    elTexte.classList.remove("vu"); elPhrase.innerHTML = "";
+    elPhoto.classList.remove("vu"); elPhoto.innerHTML = "";
+    elLegende.classList.remove("vu");
+    elVocal.classList.remove("vu", "lecture");
+    elBouton.onclick = null;
+    elVide.style.display = "none";
+    clearInterval(etat.boucle); etat.boucle = null;
+  }
+
+  function construire(lot) {
+    var texte = "", imgs = [], vocal = null;
+    (lot.items || []).forEach(function (it) {
+      if (it.t === "texte") texte = it.v;
+      else if (it.t === "image") imgs.push(url(it.v));
+      else if (it.t === "vocal" && !vocal) vocal = it;
+    });
+    cacher();
+    elAide.classList.remove("vu");
+    if (vocal) sceneVocal(vocal);
+    if (imgs.length) scenePhotos(imgs, texte);
+    else if (texte && !vocal) montrerTexte(texte);
+    else if (texte) { elLegende.textContent = texte; elLegende.classList.add("vu"); }
+    setTimeout(function () { if (etat.lot) elAide.classList.add("vu"); }, 3000);
+  }
+
+  /* ---------- file d'attente : chaque envoi passe à son tour ---------- */
+  function suivant() {
+    var lot = etat.queue.shift();
+    if (!lot) { fermer(); return; }
+    etat.lot = lot;
+    etat.finLot = Date.now() + DUREE * 1000;
+    construire(lot);
+  }
+
+  function lire() {
+    if (!CLE) return;
+    fetch(BASE + "/a/" + CLE + "/kv/vitrine", { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d) return;
+        if (d.duree) DUREE = d.duree;
+        (d.file || []).forEach(function (lot) {
+          if (etat.vus[lot.ts]) return;
+          etat.vus[lot.ts] = 1;
+          // un envoi de plus de 2 h est périmé : on l'oublie sans l'afficher
+          if (Date.now() / 1000 - lot.ts > 7200) return;
+          etat.queue.push(lot);
+        });
+        if (!etat.lot && etat.queue.length) suivant();
+      })
+      .catch(function () {});
+  }
+
+  /* ---------- fermeture ---------- */
+  function fermer() {
+    if (etat.ferme) return;
+    etat.ferme = true;
+    try { audio.pause(); } catch (e) {}
+    cacher();
+    document.body.style.background = "#000";
+    fetch(BASE + "/a/" + CLE + "/vitrine/fin", { method: "POST" }).catch(function () {});
+  }
+  document.addEventListener("click", function (e) {
+    if (e.target && e.target.closest && e.target.closest("#bouton")) return;
+    fermer();
+  });
+
+  /* ---------- filet de temps ---------- */
+  function battement() {
+    if (!etat.lot) return;
+    var reste = etat.finLot - Date.now();
+    var part = Math.max(0, Math.min(1, reste / (DUREE * 1000)));
+    elFilet.style.transform = "scaleX(" + part + ")";
+    if (reste <= 0) {
+      etat.lot = null;
+      cacher();
+      if (etat.queue.length) suivant(); else fermer();
+    }
+  }
+
+  fetch(BASE + "/a/" + CLE + "/vitrine/vu", { method: "POST" }).catch(function () {});
+  lire();
+  setInterval(lire, 1500);
+  setInterval(battement, 200);
+}());
+</script>
+</body>
+</html>

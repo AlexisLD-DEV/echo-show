@@ -1,0 +1,13 @@
+[
+ {"famille": "Éthique", "texte": "Peut-on mentir à un client pour ne pas perdre un contrat ?"},
+ {"famille": "Éthique", "texte": "Faut-il dire à un ami que son projet ne marchera pas ?"},
+ {"famille": "Éthique", "texte": "Une IA qui donne des conseils de vie, est-ce une bonne idée ?"},
+ {"famille": "Projet", "texte": "Comment trouver ses trois premiers clients quand on n'a aucun réseau ?"},
+ {"famille": "Projet", "texte": "Un portfolio de développeur doit-il montrer du code ou des résultats ?"},
+ {"famille": "Projet", "texte": "Faut-il accepter un client qui paie mal mais parle de nous ?"},
+ {"famille": "Recherche", "texte": "Le télétravail rend-il vraiment les gens plus productifs ?"},
+ {"famille": "Recherche", "texte": "L'IA générative va-t-elle supprimer plus d'emplois qu'elle n'en crée ?"},
+ {"famille": "Recherche", "texte": "Les trottinettes doivent-elles être interdites en centre-ville ?"},
+ {"famille": "Société", "texte": "Faut-il rendre le vote obligatoire ?"},
+ {"famille": "Société", "texte": "Les réseaux sociaux rendent-ils malheureux ?"}
+]

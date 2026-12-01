@@ -1,0 +1,7 @@
+{
+  "nom": "Afficher un site",
+  "ico": "🖥",
+  "desc": "Un site externe en veille, code PIN",
+  "ordre": 13,
+  "cat": "jour"
+}

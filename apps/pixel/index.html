@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cadres</title>
+<style>
+  html, body { margin:0; height:100%; background:#000; overflow:hidden; }
+  /* 320x160 agrandi x3 en gardant les pixels nets : c'est tout l'intérêt du pixel art. */
+  #c { width:100vw; height:100vh; display:block;
+       image-rendering:pixelated; image-rendering:crisp-edges; }
+  #nom { position:fixed; left:9px; bottom:7px; color:#fff; font:11px/1 monospace;
+         letter-spacing:1px; text-shadow:1px 1px 0 #000; opacity:0;
+         transition:opacity .5s; pointer-events:none; }
+  #nom.on { opacity:.72; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="nom"></div>
+<script>
+const W = 320, H = 160;
+const cv = document.getElementById("c");
+cv.width = W; cv.height = H;
+const ctx = cv.getContext("2d");
+ctx.imageSmoothingEnabled = false;
+
+const zoneNom = document.getElementById("nom");
+const off = document.createElement("canvas");
+off.width = W; off.height = H;
+const offc = off.getContext("2d");
+
+let actuelle = null, tScene = 0, dureeScene = 60, transition = null, dernier = 0, minuterieNom = 0;
+let boucleActive = true;
+
+function afficherNom(txt) {
+  zoneNom.textContent = txt || "";
+  zoneNom.classList.add("on");
+  clearTimeout(minuterieNom);
+  minuterieNom = setTimeout(() => zoneNom.classList.remove("on"), 2600);
+}
+
+function tirerScene(exclure) {
+  const noms = Object.keys(window.SCENES || {});
+  if (!noms.length) return null;
+  if (noms.length === 1) return noms[0];
+  let n;
+  do { n = noms[Math.floor(Math.random() * noms.length)]; } while (n === exclure);
+  return n;
+}
+
+function entrer(id) {
+  const obj = window.SCENES[id];
+  if (!obj) return;
+  // on fige l'image sortante pour le balayage de transition
+  offc.clearRect(0, 0, W, H);
+  if (actuelle) offc.drawImage(cv, 0, 0);
+  actuelle = { id: id, obj: obj };
+  try { if (obj.init) obj.init(W, H); } catch (e) { console.error(e); }
+  tScene = 0;
+  const bornes = obj.duree || [45, 90];
+  dureeScene = bornes[0] + Math.random() * (bornes[1] - bornes[0]);
+  transition = actuelle.id ? { t: 0, dur: 0.45, premier: false } : null;
+  if (!transition) transition = { t: 0, dur: 0.45, premier: true };
+  afficherNom(obj.nom || id);
+}
+
+function boucle(now) {
+  const dt = Math.min(0.1, (now - dernier) / 1000 || 0);
+  dernier = now;
+  if (actuelle && boucleActive) {
+    tScene += dt;
+    try {
+      actuelle.obj.dessiner(tScene, ctx, W, H);
+    } catch (e) {
+      console.error("scène " + actuelle.id, e);
+      entrer(tirerScene(actuelle.id));
+    }
+    if (transition) {
+      transition.t += dt;
+      const p = Math.min(1, transition.t / transition.dur);
+      if (!transition.premier) {
+        // balayage : l'ancienne image reste à droite tant que la nouvelle avance
+        const x = Math.floor(p * W);
+        if (x < W) ctx.drawImage(off, x, 0, W - x, H, x, 0, W - x, H);
+      }
+      if (p >= 1) transition = null;
+    }
+    if (tScene > dureeScene && !transition) {
+      entrer(tirerScene(actuelle.id));
+    }
+  }
+  requestAnimationFrame(boucle);
+}
+
+// Rendu forcé d'une scène à un instant donné : sert à vérifier une scène sans attendre
+// la rotation, et fige la boucle pour que la capture montre bien ce qu'on demande.
+window.rendreScene = function (id, t) {
+  boucleActive = false;
+  const obj = window.SCENES[id];
+  if (!obj) return "inconnue: " + id;
+  try {
+    if (obj.init) obj.init(W, H);
+    obj.dessiner(t || 0, ctx, W, H);
+    return "rendu:" + id;
+  } catch (e) { return "ERREUR:" + e.message; }
+};
+window.reprendre = function () { boucleActive = true; };
+
+// Une touche passe à la scène suivante (le bouton ⌂ du launcher reste accessible).
+document.addEventListener("pointerdown", () => {
+  if (transition) return;
+  entrer(tirerScene(actuelle ? actuelle.id : null));
+});
+
+// Chargement : la liste des scènes est fournie par le serveur, un fichier déposé
+// dans scenes/ devient donc disponible sans toucher à cette page.
+(async function demarrer() {
+  // Cloudflare garde les fichiers 4 h : sans ce suffixe unique, une correction de scène
+  // reste invisible (vécu le 29/11 : patch appliqué, rendu identique).
+  const v = "?t=" + Date.now();
+  const charger = (src) => new Promise(res => {
+    const s = document.createElement("script");
+    s.src = src;
+    s.onload = res; s.onerror = res;
+    document.head.appendChild(s);
+  });
+  await charger("util.js" + v);
+
+  let fichiers = [];
+  try {
+    const r = await fetch("liste.json" + v, { cache: "no-store" });
+    if (r.ok) fichiers = await r.json();
+  } catch (e) { fichiers = []; }
+  if (!fichiers.length) {
+    fichiers = ["collines.js", "espace.js", "ocean.js"];
+  }
+  await Promise.all(fichiers.map(f => charger("scenes/" + f + v)));
+  // ?scene=<id> force une scène précise (utile pour montrer ou vérifier une scène)
+  const force = new URLSearchParams(location.search).get("scene");
+  const premier = (force && window.SCENES[force]) ? force : tirerScene(null);
+  if (premier) entrer(premier);
+  else {
+    ctx.fillStyle = "#111";
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#888";
+    ctx.font = "8px monospace";
+    ctx.fillText("aucune scène", 110, 80);
+  }
+  requestAnimationFrame(boucle);
+})();
+</script>
+</body>
+</html>

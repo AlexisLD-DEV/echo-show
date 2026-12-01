@@ -1,0 +1,9 @@
+{
+  "nom": "Deck",
+  "ico": "🎛️",
+  "desc": "Le poste de pilotage : PC, actions, thèmes",
+  "ordre": 92,
+  "fichier": "index.html",
+  "cat": "pc",
+  "cache": true
+}

@@ -1,0 +1,8 @@
+{
+  "nom": "Galerie",
+  "ico": "🖼️",
+  "desc": "Les tableaux à afficher sur l'écran, un tap et c'est plein écran",
+  "ordre": 12,
+  "fichier": "index.html",
+  "cat": "jour"
+}

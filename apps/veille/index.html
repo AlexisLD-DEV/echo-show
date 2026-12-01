@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#04070a">
+<title>Veille</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#04070a;touch-action:none}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+</style>
+</head>
+<body>
+<canvas id="rain" aria-label="Pluie de code animée"></canvas>
+<script>
+(function () {
+  'use strict';
+
+  // Alphabet original : chaque trait relie des points sur une grille 6 × 7.
+  // Aucun texte système : même les katakana sont des dessins géométriques.
+  var GLYPHES = {
+    'ア': [[[0,0],[6,0],[4,3]],[[3,2],[3,5],[1,7]]],
+    'イ': [[[6,0],[3,3],[0,4]],[[3,3],[3,7]]],
+    'ウ': [[[3,0],[3,1]],[[0,3],[0,1.5],[6,1.5],[5,5],[2,7]]],
+    'エ': [[[0,1],[6,1]],[[3,1],[3,6]],[[0,6],[6,6]]],
+    'オ': [[[0,2],[6,2]],[[4,0],[4,7],[2.5,6.5]],[[4,2],[2,4.5],[0,6]]],
+    'カ': [[[0,2],[6,2],[5,7],[3.5,6.5]],[[3,0],[2.5,4],[0,7]]],
+    'キ': [[[0,2],[6,1.5]],[[0,4.5],[6,4]],[[2.5,0],[3.5,7]]],
+    'ク': [[[2,0],[0,3]],[[1.5,1],[6,1],[4.5,5],[1,7]]],
+    'ケ': [[[1.5,0],[0,3]],[[1,2],[6,2]],[[4,2],[3.5,5],[1.5,7]]],
+    'コ': [[[0,1],[6,1],[6,6],[0,6]]],
+    'サ': [[[0,2],[6,2]],[[1.5,0],[1.5,4]],[[4.5,0],[4.5,4.5],[2,7]]],
+    'シ': [[[0,0.5],[1.5,1.5]],[[0,3],[1.5,4]],[[0.5,7],[4,5.5],[6,2]]],
+    'ス': [[[0,1],[5,1],[3.5,4],[0,7]],[[3.5,4],[6,7]]],
+    'セ': [[[0,2.5],[6,1.5],[4.5,4]],[[1.5,0],[1.5,6],[2.5,7],[6,7]]],
+    'ソ': [[[0,0],[1.5,2]],[[6,0],[4.5,4.5],[1,7]]],
+    'タ': [[[2,0],[0,3]],[[1.5,1],[6,1],[4,5],[1,7]],[[1.5,3],[4,4.5]]],
+    'チ': [[[0.5,1.5],[5.5,0]],[[0,3.5],[6,3.5]],[[3,1],[3,5],[1,7]]],
+    'ツ': [[[0,1],[1,3]],[[2.5,0],[3,2]],[[6,0.5],[5,4.5],[1.5,7]]],
+    'テ': [[[0.5,0],[5.5,0]],[[0,2.5],[6,2.5]],[[3.5,2.5],[3,5],[1,7]]],
+    'ト': [[[1.5,0],[1.5,7]],[[1.5,2.5],[5.5,4.5]]],
+    'ナ': [[[0,2.5],[6,2.5]],[[3.5,0],[3.5,4],[1,7]]],
+    'ニ': [[[1,1.5],[5,1.5]],[[0,6],[6,6]]],
+    'ヌ': [[[0,1],[6,1],[4,4.5],[0.5,7]],[[1,3],[6,7]]],
+    'ネ': [[[2.5,0],[3.5,1]],[[0,2],[5.5,2],[3,4.5],[0,6]],[[3,4.5],[3,7]],[[4,4.5],[6,6]]],
+    'ノ': [[[5,0],[4,3.5],[2,5.5],[0,7]]],
+    'ハ': [[[2,1],[1,4],[0,6]],[[4,1],[5,4],[6,6]]],
+    'ヒ': [[[1,0],[1,6],[2,7],[6,7]],[[1,3],[6,1.5]]],
+    'フ': [[[0,1],[6,1],[5,4.5],[2,7]]],
+    'ヘ': [[[0,4],[2,1.5],[6,6]]],
+    'ホ': [[[0,2],[6,2]],[[3,0],[3,7],[2,6.5]],[[1,4],[0,6]],[[5,4],[6,6]]],
+    'マ': [[[0,1],[6,1],[3.5,5]],[[1.5,3.5],[4.5,7]]],
+    'ミ': [[[1,0],[5,1.5]],[[1,3],[5,4.5]],[[0.5,5.5],[5.5,7]]],
+    'ム': [[[3,0],[0,6.5],[6,5.5]],[[4.5,3.5],[6,7]]],
+    'メ': [[[5,0],[3,4],[0,7]],[[0.5,2],[6,6.5]]],
+    'モ': [[[0.5,1],[5.5,1]],[[0,3.5],[6,3.5]],[[2,1],[2,6],[3,7],[6,7]]],
+    'ヤ': [[[0,3],[6,1.5],[4.5,4]],[[1.5,0],[3,7]]],
+    'ユ': [[[1,1],[5,1],[4.5,6]],[[0,6],[6,6]]],
+    'ヨ': [[[0,0.5],[6,0.5],[6,6.5],[0,6.5]],[[1,3.5],[6,3.5]]],
+    'ラ': [[[1,0],[5,0]],[[0,2.5],[6,2.5],[4.5,5.5],[2,7]]],
+    'リ': [[[1,0],[1,4]],[[5,0],[5,4.5],[2.5,7]]],
+    'ル': [[[2,0.5],[2,4.5],[0,7]],[[4,0],[4,7],[6,5]]],
+    'レ': [[[1,0],[1,7],[4,5.5],[6,3]]],
+    'ロ': [[[0,0.5],[6,0.5],[6,6.5],[0,6.5],[0,0.5]]],
+    'ワ': [[[0,3],[0,1],[6,1],[5,4.5],[2,7]]],
+    'ヲ': [[[0,0.5],[6,0.5],[5,4.5],[2,7]],[[0.5,3],[5.5,3]]],
+    'ン': [[[0,1],[2,2]],[[0.5,7],[4,5],[6,2]]],
+    'A': [[[0,7],[3,0],[6,7]],[[1.2,4.6],[4.8,4.6]]],
+    'B': [[[0,7],[0,0],[4,0],[6,1.5],[4,3.5],[0,3.5]],[[4,3.5],[6,5.5],[4,7],[0,7]]],
+    'C': [[[6,1],[4.5,0],[1.5,0],[0,1.5],[0,5.5],[1.5,7],[4.5,7],[6,6]]],
+    'D': [[[0,0],[0,7],[3.5,7],[6,5],[6,2],[3.5,0],[0,0]]],
+    'E': [[[6,0],[0,0],[0,7],[6,7]],[[0,3.5],[4.5,3.5]]],
+    'F': [[[6,0],[0,0],[0,7]],[[0,3.5],[4.5,3.5]]],
+    'G': [[[6,1],[4.5,0],[1.5,0],[0,1.5],[0,5.5],[1.5,7],[6,7],[6,3.5],[3.5,3.5]]],
+    'H': [[[0,0],[0,7]],[[6,0],[6,7]],[[0,3.5],[6,3.5]]],
+    'I': [[[1,0],[5,0]],[[3,0],[3,7]],[[1,7],[5,7]]],
+    'J': [[[1,0],[6,0],[6,5.5],[4.5,7],[1.5,7],[0,5.5]]],
+    'K': [[[0,0],[0,7]],[[6,0],[0,4],[2.5,2.3],[6,7]]],
+    'L': [[[0,0],[0,7],[6,7]]],
+    'M': [[[0,7],[0,0],[3,3.5],[6,0],[6,7]]],
+    'N': [[[0,7],[0,0],[6,7],[6,0]]],
+    'O': [[[1.5,0],[4.5,0],[6,1.5],[6,5.5],[4.5,7],[1.5,7],[0,5.5],[0,1.5],[1.5,0]]],
+    'P': [[[0,7],[0,0],[4.5,0],[6,1.5],[6,2.5],[4.5,4],[0,4]]],
+    'Q': [[[1.5,0],[4.5,0],[6,1.5],[6,5],[4,7],[1.5,7],[0,5.5],[0,1.5],[1.5,0]],[[3.5,4.5],[6,7]]],
+    'R': [[[0,7],[0,0],[4.5,0],[6,1.5],[6,2.5],[4.5,4],[0,4]],[[3,4],[6,7]]],
+    'S': [[[6,1],[4.5,0],[1.5,0],[0,1.5],[1,3],[5,4],[6,5.5],[4.5,7],[1.5,7],[0,6]]],
+    'T': [[[0,0],[6,0]],[[3,0],[3,7]]],
+    'U': [[[0,0],[0,5.5],[1.5,7],[4.5,7],[6,5.5],[6,0]]],
+    'V': [[[0,0],[3,7],[6,0]]],
+    'W': [[[0,0],[1,7],[3,3.5],[5,7],[6,0]]],
+    'X': [[[0,0],[6,7]],[[6,0],[0,7]]],
+    'Y': [[[0,0],[3,3.5],[6,0]],[[3,3.5],[3,7]]],
+    'Z': [[[0,0],[6,0],[0,7],[6,7]]],
+    '0': [[[1.5,0],[4.5,0],[6,1.5],[6,5.5],[4.5,7],[1.5,7],[0,5.5],[0,1.5],[1.5,0]],[[1,5.5],[5,1.5]]],
+    '1': [[[1,2],[3,0],[3,7]],[[1,7],[5,7]]],
+    '2': [[[0,1.5],[1.5,0],[4.5,0],[6,1.5],[6,2.5],[0,7],[6,7]]],
+    '3': [[[0,0],[6,0],[3,3.5],[6,4.5],[6,5.5],[4.5,7],[0,7]],[[2,3.5],[3,3.5]]],
+    '4': [[[4.5,7],[4.5,0],[0,5],[6,5]]],
+    '5': [[[6,0],[0,0],[0,3.5],[4.5,3.5],[6,5],[6,5.5],[4.5,7],[0,7]]],
+    '6': [[[5,0],[2,0],[0,2],[0,5.5],[1.5,7],[4.5,7],[6,5.5],[6,4.5],[4.5,3],[0,3]]],
+    '7': [[[0,0],[6,0],[2,7]]],
+    '8': [[[1.5,0],[4.5,0],[6,1.5],[4.5,3.5],[1.5,3.5],[0,1.5],[1.5,0]],[[1.5,3.5],[0,5.5],[1.5,7],[4.5,7],[6,5.5],[4.5,3.5]]],
+    '9': [[[6,4],[1.5,4],[0,2.5],[0,1.5],[1.5,0],[4.5,0],[6,1.5],[6,5],[4,7],[1,7]]],
+    '-': [[[1,3.5],[5,3.5]]],
+    ':': [[[3,2]],[[3,5]]],
+    '.': [[[3,7]]],
+    '/': [[[0,7],[6,0]]],
+    '_': [[[0,7],[6,7]]]
+  };
+
+  var W = 960, H = 480, COLUMN_COUNT = 48, ROW = 22;
+  var STEP = 1000 / 30, SPRITE = 28, PAD = 7, SCALE = 2;
+  var COLORS = ['#0b2d1a', '#1f8f52', '#39ff8a', '#d9fff0'];
+  var WORDS = ['ECHO', 'MATRIX', 'NUAGE', 'ORAGE', 'SELKIE', 'HERMIA', 'LUMEN', 'ROUEN'];
+  var KANA = 'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン';
+  var ALPHABET = KANA + KANA + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-:./_';
+  var canvas = document.getElementById('rain');
+  var ctx = canvas.getContext('2d', {alpha: false});
+  var cache = {}, columns = [], background = document.createElement('canvas');
+  var bottomFade, elapsed = 0, nextEgg = 0, reserved = -1, activeEgg = -1;
+  var previousWord = -1, lastEgg = null, raf = null;
+  var lastTick = null, lastPaint = null, glyphCount = 0;
+  var sampleStart = null, sampleFrames = 0, fps = 0, renderMs = 0;
+  var totalFrames = 0, minGlyphs = Infinity, maxGlyphs = 0;
+
+  function random(a, b) { return a + Math.random() * (b - a); }
+  function randomGlyph() { return ALPHABET.charAt(Math.floor(Math.random() * ALPHABET.length)); }
+
+  // Une seule fabrication de chaque glyphe dans chacune des quatre couleurs.
+  // Le halo est cuit dans ces petits canvas DOM détachés (pas d'OffscreenCanvas).
+  function makeCache() {
+    Object.keys(GLYPHES).forEach(function (letter) {
+      var dots = [];
+      function addDot(x, y) {
+        // Éviter les surépaisseurs aux jonctions des traits.
+        for (var k = 0; k < dots.length; k++) {
+          var dx = dots[k][0] - x, dy = dots[k][1] - y;
+          if (dx * dx + dy * dy < 0.22) return;
+        }
+        dots.push([x, y]);
+      }
+      GLYPHES[letter].forEach(function (stroke) {
+        addDot(stroke[0][0], stroke[0][1]);
+        for (var i = 1; i < stroke.length; i++) {
+          var a = stroke[i - 1], b = stroke[i];
+          var dx = b[0] - a[0], dy = b[1] - a[1];
+          var steps = Math.max(1, Math.round(Math.sqrt(dx * dx + dy * dy) / 1.5));
+          for (var n = 1; n <= steps; n++) addDot(a[0] + dx * n / steps, a[1] + dy * n / steps);
+        }
+      });
+      cache[letter] = COLORS.map(function (color) {
+        var tile = document.createElement('canvas');
+        tile.width = tile.height = SPRITE;
+        var pen = tile.getContext('2d');
+        pen.fillStyle = color;
+        pen.shadowColor = color;
+        pen.shadowBlur = 3;
+        pen.beginPath();
+        dots.forEach(function (dot) {
+          var x = PAD + dot[0] * SCALE, y = PAD + dot[1] * SCALE;
+          pen.moveTo(x + 1.2, y);
+          pen.arc(x, y, 1.2, 0, Math.PI * 2);
+        });
+        pen.fill();
+        return tile;
+      });
+    });
+  }
+
+  function makeBackground() {
+    background.width = W;
+    background.height = H;
+    var pen = background.getContext('2d');
+    var shade = pen.createLinearGradient(0, 0, 0, H);
+    shade.addColorStop(0, '#04070a');
+    shade.addColorStop(1, '#000000');
+    pen.fillStyle = shade;
+    pen.fillRect(0, 0, W, H);
+    var halo = pen.createRadialGradient(W / 2, H * 0.45, 0, W / 2, H * 0.45, W * 0.49);
+    halo.addColorStop(0, 'rgba(11,45,26,0.22)');
+    halo.addColorStop(1, 'rgba(11,45,26,0)');
+    pen.fillStyle = halo;
+    pen.fillRect(0, 0, W, H);
+  }
+
+  function resize() {
+    // Résolution physique plafonnée à un pixel par pixel CSS, repère fixe 960 × 480.
+    var dpr = Math.min(window.devicePixelRatio || 1, 1);
+    canvas.width = Math.max(1, Math.round(window.innerWidth * dpr));
+    canvas.height = Math.max(1, Math.round(window.innerHeight * dpr));
+    ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+    bottomFade = ctx.createLinearGradient(0, H - 80, 0, H);
+    bottomFade.addColorStop(0, 'rgba(0,0,0,0)');
+    bottomFade.addColorStop(0.65, 'rgba(0,0,0,0.32)');
+    bottomFade.addColorStop(1, 'rgba(0,0,0,0.94)');
+    paint();
+  }
+
+  function resetColumn(column, initial) {
+    column.word = null;
+    column.length = Math.floor(random(11, 23));
+    column.y = initial ? random(0, H + column.length * ROW * 0.65) : -ROW;
+    column.wait = initial ? 0 : random(0.4, 3.2);
+    column.mutation = random(0.16, 0.45);
+    column.twinkle = -1;
+    column.twinkleLeft = 0;
+    column.flickerIn = random(1.2, 4.5);
+    column.letters = [];
+    column.strength = [];
+    for (var j = 0; j < column.length; j++) {
+      column.letters.push(randomGlyph());
+      column.strength.push(random(0.73, 1));
+    }
+  }
+
+  function makeColumns() {
+    var speeds = [], i;
+    for (i = 0; i < COLUMN_COUNT; i++) {
+      speeds.push(i < 8 ? random(13, 19) : (i < 10 ? random(59, 67) : random(29, 43)));
+    }
+    // Les vitesses sont mélangées, jamais les positions horizontales.
+    for (i = speeds.length - 1; i > 0; i--) {
+      var j = Math.floor(random(0, i + 1)), swap = speeds[i];
+      speeds[i] = speeds[j];
+      speeds[j] = swap;
+    }
+    for (i = 0; i < COLUMN_COUNT; i++) {
+      var column = {x: (i + 0.5) * W / COLUMN_COUNT, speed: speeds[i]};
+      resetColumn(column, true);
+      columns.push(column);
+    }
+  }
+
+  function planEgg() {
+    nextEgg = elapsed + random(40, 90);
+    // Réserver une colonne moyenne : sa traînée a le temps de sortir naturellement.
+    var candidates = [];
+    for (var i = 0; i < columns.length; i++) {
+      if (columns[i].speed >= 29 && columns[i].speed <= 43 && i !== activeEgg) candidates.push(i);
+    }
+    reserved = candidates[Math.floor(random(0, candidates.length))];
+  }
+
+  function startEgg() {
+    var choice;
+    do { choice = Math.floor(random(0, WORDS.length)); } while (choice === previousWord);
+    previousWord = choice;
+    activeEgg = reserved;
+    var column = columns[activeEgg];
+    column.word = WORDS[choice];
+    column.wait = 0;
+    column.y = -ROW;
+    column.twinkle = -1;
+    // La tête est en bas : indices inversés pour lire le mot de haut en bas.
+    column.letters = column.word.split('').reverse();
+    lastEgg = {word: column.word, column: activeEgg + 1, x: column.x, startedAtSeconds: elapsed};
+    planEgg();
+  }
+
+  function update(dt) {
+    elapsed += dt;
+    for (var i = 0; i < columns.length; i++) {
+      var column = columns[i];
+      if (column.wait > 0) {
+        column.wait = Math.max(0, column.wait - dt);
+        continue;
+      }
+      var length = column.word ? column.word.length : column.length;
+      if (column.y - (length - 1) * ROW > H + SPRITE) {
+        if (column.word) {
+          column.word = null;
+          activeEgg = -1;
+        }
+        // Ne pas relancer une traînée qui chevaucherait le rendez-vous du mot.
+        if (i === reserved && elapsed + (H + 23 * ROW + SPRITE) / column.speed + 3.2 >= nextEgg) continue;
+        resetColumn(column, false);
+        continue;
+      }
+      column.y += column.speed * dt;
+      if (column.word) continue;
+      column.mutation -= dt;
+      if (column.mutation <= 0) {
+        column.letters[Math.floor(random(0, column.length))] = randomGlyph();
+        column.mutation = random(0.18, 0.52);
+      }
+      column.flickerIn -= dt;
+      column.twinkleLeft = Math.max(0, column.twinkleLeft - dt);
+      if (column.flickerIn <= 0) {
+        column.twinkle = Math.floor(random(1, column.length));
+        column.twinkleLeft = 0.8;
+        column.flickerIn = random(2, 6);
+      }
+    }
+    if (elapsed >= nextEgg && activeEgg < 0) startEgg();
+  }
+
+  function paint() {
+    ctx.globalAlpha = 1;
+    ctx.drawImage(background, 0, 0);
+    glyphCount = 0;
+    for (var i = 0; i < columns.length; i++) {
+      var column = columns[i];
+      if (column.wait > 0) continue;
+      var length = column.word ? column.word.length : column.length;
+      for (var j = length - 1; j >= 0; j--) {
+        var y = column.y - j * ROW;
+        if (y < -SPRITE || y > H + PAD) continue;
+        var shade = j === 0 ? 3 : (j <= 2 ? 2 : (j <= 7 ? 1 : 0));
+        // Même teinte, taille et atténuation pour les mots que pour la pluie.
+        var alpha = j === 0 ? 0.96 : column.strength[j] * (1 - 0.72 * j / column.length);
+        if (!column.word && j === column.twinkle && column.twinkleLeft > 0) {
+          alpha = Math.min(1, alpha + 0.13 * Math.sin(column.twinkleLeft / 0.8 * Math.PI));
+        }
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(cache[column.letters[j]][shade], Math.round(column.x - 6 - PAD), Math.round(y - PAD));
+        if (y + 15 >= 0 && y <= H) glyphCount++;
+      }
+    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = bottomFade;
+    ctx.fillRect(0, H - 80, W, 80);
+  }
+
+  // Une seule boucle RAF. Le rythme de présentation et le dt réel sont distincts
+  // pour éviter toute accélération lors des arrondis d'horloge ou images sautées.
+  function frame(now) {
+    raf = null;
+    if (document.hidden) return;
+    if (lastTick === null) {
+      lastTick = lastPaint = now;
+      sampleStart = now;
+    }
+    var sinceTick = now - lastTick;
+    if (sinceTick + 0.1 >= STEP) {
+      var start = performance.now();
+      var dt = Math.min(50, Math.max(0, now - lastPaint)) / 1000;
+      lastTick = now - Math.max(0, sinceTick % STEP);
+      // Absorber l'arrondi des timestamps sans produire une image surnuméraire.
+      if (sinceTick < STEP) lastTick = now;
+      lastPaint = now;
+      update(dt);
+      paint();
+      totalFrames++;
+      minGlyphs = Math.min(minGlyphs, glyphCount);
+      maxGlyphs = Math.max(maxGlyphs, glyphCount);
+      renderMs += (performance.now() - start - renderMs) * 0.05;
+      sampleFrames++;
+      if (now - sampleStart >= 5000) {
+        fps = sampleFrames * 1000 / (now - sampleStart);
+        sampleFrames = 0;
+        sampleStart = now;
+      }
+    }
+    raf = requestAnimationFrame(frame);
+  }
+
+  // Diagnostic volontairement invisible : appeler veilleMesures() dans la console.
+  window.veilleMesures = function () {
+    return {
+      columns: COLUMN_COUNT, glyphDefinitions: Object.keys(GLYPHES).length,
+      cachedSprites: Object.keys(GLYPHES).length * COLORS.length,
+      simultaneousGlyphs: glyphCount, minGlyphs: minGlyphs === Infinity ? glyphCount : minGlyphs,
+      maxGlyphs: maxGlyphs, estimatedFps: Math.round(fps * 10) / 10,
+      averageRenderMs: Math.round(renderMs * 100) / 100, frames: totalFrames,
+      logicalSize: [W, H], canvasSize: [canvas.width, canvas.height],
+      elapsedSeconds: Math.round(elapsed * 10) / 10,
+      nextEggInSeconds: Math.round(Math.max(0, nextEgg - elapsed) * 10) / 10,
+      activeWord: activeEgg < 0 ? null : columns[activeEgg].word,
+      lastEgg: lastEgg
+    };
+  };
+
+  // HUD de diagnostic : un appui dans le coin haut-droit l'affiche 12 s.
+  // Il reste invisible en usage normal, et permet de mesurer les fps reels
+  // sur l'appareil (le harnais de test ne fait pas tourner requestAnimationFrame).
+  var hudDiag = null, hudTimer = null;
+  function montrerHud() {
+    if (hudDiag) { return; }
+    hudDiag = document.createElement("div");
+    hudDiag.style.cssText = "position:absolute;top:6px;right:8px;z-index:9;background:rgba(2,8,5,.86);" +
+      "color:#7dffb0;font:11px ui-monospace,Menlo,Consolas,monospace;padding:5px 8px;border-radius:5px;" +
+      "white-space:pre;line-height:1.5;pointer-events:none";
+    document.body.appendChild(hudDiag);
+    var maj = function () {
+      if (!hudDiag) { return; }
+      var m = window.veilleMesures();
+      hudDiag.textContent = "fps " + m.estimatedFps + "  rendu " + m.averageRenderMs + " ms\n" +
+        "glyphes " + m.simultaneousGlyphs + "  colonnes " + m.columns + "\n" +
+        "canvas " + m.canvasSize[0] + "x" + m.canvasSize[1] + "  frames " + m.frames;
+    };
+    maj();
+    hudTimer = setInterval(maj, 900);
+    setTimeout(function () {
+      clearInterval(hudTimer); hudTimer = null;
+      if (hudDiag && hudDiag.parentNode) { hudDiag.parentNode.removeChild(hudDiag); }
+      hudDiag = null;
+    }, 12000);
+  }
+  document.addEventListener("pointerdown", function (e) {
+    if (e.clientX > window.innerWidth - 90 && e.clientY < 70) { montrerHud(); }
+  });
+
+  makeCache();
+  makeBackground();
+  makeColumns();
+  planEgg();
+  resize();
+  window.addEventListener('resize', resize);
+  document.addEventListener('visibilitychange', function () {
+    if (raf !== null) cancelAnimationFrame(raf);
+    raf = null;
+    lastTick = lastPaint = null;
+    sampleFrames = 0;
+    if (!document.hidden) raf = requestAnimationFrame(frame);
+  });
+  if (!document.hidden) raf = requestAnimationFrame(frame);
+}());
+</script>
+</body>
+</html>

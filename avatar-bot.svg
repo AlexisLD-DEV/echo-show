@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="fond" cx="50%" cy="38%" r="78%">
+      <stop offset="0%" stop-color="#1d2b57"/>
+      <stop offset="55%" stop-color="#111a33"/>
+      <stop offset="100%" stop-color="#070b14"/>
+    </radialGradient>
+    <linearGradient id="ecran" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1b2436"/>
+      <stop offset="100%" stop-color="#0d1117"/>
+    </linearGradient>
+    <linearGradient id="cadre" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#4b5563"/>
+      <stop offset="50%" stop-color="#2b3240"/>
+      <stop offset="100%" stop-color="#4b5563"/>
+    </linearGradient>
+    <filter id="lueur" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="16" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="halo" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="34"/>
+    </filter>
+  </defs>
+
+  <rect width="512" height="512" fill="url(#fond)"/>
+  <ellipse cx="256" cy="250" rx="176" ry="132" fill="#2f81f7" opacity="0.30" filter="url(#halo)"/>
+
+  <!-- pied de l'appareil -->
+  <path d="M212 348 L300 348 L316 382 L196 382 Z" fill="#39414f"/>
+  <rect x="176" y="382" width="160" height="16" rx="8" fill="#2b323d"/>
+
+  <!-- cadre de l'Echo Show -->
+  <rect x="104" y="140" width="304" height="212" rx="30" fill="url(#cadre)"
+        stroke="#5b6575" stroke-width="2" filter="url(#lueur)"/>
+  <!-- écran -->
+  <rect x="122" y="158" width="268" height="176" rx="20" fill="url(#ecran)"
+        stroke="#26314a" stroke-width="2"/>
+
+  <!-- reflet -->
+  <path d="M132 168 L268 168 L156 328 L132 328 Z" fill="#ffffff" opacity="0.045"/>
+
+  <!-- tuiles du deck (bleu, vert, violet) -->
+  <rect x="146" y="182" width="66" height="52" rx="12" fill="#2f81f7"/>
+  <rect x="223" y="182" width="66" height="52" rx="12" fill="#3fb950"/>
+  <rect x="300" y="182" width="66" height="52" rx="12" fill="#a371f7"/>
+  <!-- barre d'état de l'écran -->
+  <rect x="146" y="252" width="220" height="10" rx="5" fill="#2b3648"/>
+  <rect x="146" y="272" width="150" height="10" rx="5" fill="#212b3b"/>
+  <circle cx="368" cy="300" r="14" fill="#2f81f7" opacity="0.85"/>
+
+  <!-- LED discrète + capteur -->
+  <circle cx="256" cy="345" r="4" fill="#2f81f7"/>
+  <circle cx="380" cy="176" r="4" fill="#11161f"/>
+</svg>

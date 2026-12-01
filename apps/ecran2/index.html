@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Second écran</title>
+<style>
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#000;
+              touch-action:none; user-select:none; }
+  #flux { position:fixed; inset:0; width:100vw; height:100vh; object-fit:contain;
+          background:#000; display:none; }
+  #flux.on { display:block; }
+  /* double tap : l'image remplit la largeur (on rogne le haut/bas) au lieu d'etre entiere */
+  #flux.plein { object-fit:cover; }
+  #aide { position:fixed; inset:0; display:flex; align-items:center; justify-content:center;
+          text-align:center; padding:0 50px; color:#8b9ab5;
+          font:400 14px/1.7 "Roboto",system-ui,sans-serif; }
+  #aide[hidden] { display:none; }
+  #hud { position:fixed; left:16px; top:10px; color:#4d5a6c;
+         font:400 11px/1 "Roboto",system-ui,sans-serif; letter-spacing:.6px;
+         font-variant-numeric:tabular-nums; }
+  #titre { position:fixed; right:16px; top:10px; color:#33404f;
+           font:400 10.5px/1 "Roboto",system-ui,sans-serif; letter-spacing:1.6px; }
+  /* choix de la source ; on laisse 70 px a droite pour ne pas passer sous le bouton ⌂ */
+  #srcs { position:fixed; left:0; right:70px; bottom:8px; display:flex; gap:8px; padding:0 14px; }
+  #srcs[hidden] { display:none; }
+  #fen { position:fixed; inset:0; background:rgba(4,6,10,.97); z-index:12; display:flex;
+         flex-direction:column; padding:14px 18px; }
+  #fen[hidden] { display:none; }
+  #fen h3 { margin:0 0 8px; font-size:12px; letter-spacing:1.4px; color:#8b949e; font-weight:600; }
+  #fen .l { display:flex; justify-content:space-between; gap:12px; align-items:center;
+            padding:9px 12px; border:1px solid #243040; border-radius:12px; background:#141a24;
+            margin-bottom:6px; font-size:12px; }
+  #fen .l:active { border-color:#2f81f7; }
+  #fen .l .t { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #fen .l .d { color:#6f7d90; font-size:10.5px; white-space:nowrap; }
+  #fen .x { position:absolute; top:6px; right:12px; font-size:24px; padding:8px 14px; color:#cfd8e3; }
+  #fen .vide { color:#6f7d90; font-size:12px; padding:10px 2px; }
+  #srcs .p { flex:0 0 auto; padding:8px 14px; border:1px solid #243040; border-radius:15px;
+             background:rgba(16,22,31,.88); color:#9fb0c7;
+             font:400 11.5px/1 "Roboto",system-ui,sans-serif; }
+  #srcs .p.on { border-color:#2f81f7; color:#e8eef7; background:rgba(47,129,247,.2); }
+</style>
+</head>
+<body>
+<img id="flux" alt="">
+<div id="aide" hidden></div>
+<div id="hud"></div>
+<div id="titre">PC EN DIRECT</div>
+<div id="srcs" hidden>
+  <div class="p on" data-src="tout">Tout</div>
+  <div class="p" data-src="0">Écran 1</div>
+  <div class="p" data-src="1">Écran 2</div>
+  <div class="p" data-src="2">Écran 3</div>
+  <div class="p" data-src="choisir">🪟 Choisir une fenêtre</div>
+  <div class="p" data-src="remplir" id="p-remplir">⤢ Remplir</div>
+</div>
+
+<div id="fen" hidden>
+  <div class="x" id="fen-x">✕</div>
+  <h3 id="fen-t">CHOISIR LA FENÊTRE À AFFICHER</h3>
+  <div id="fen-l"><div class="vide">lecture des fenêtres du PC…</div></div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var CLE  = new URLSearchParams(location.search).get("k") || "";
+  var BASE = location.pathname.replace(/\/apps\/.*$/, "").replace(/\/$/, "");
+  var A = BASE + "/a/" + encodeURIComponent(CLE);
+
+  var img = document.getElementById("flux");
+  var aide = document.getElementById("aide");
+  var hud = document.getElementById("hud");
+
+  var actif = true, mode = "miroir", url = "", tsVu = -1, echecs = 0, boucle = null;
+  var compte = 0, fenetre = Date.now(), dernierImage = Date.now();
+  var barre = document.getElementById("srcs");
+  var src = "tout";
+  var hwndChoisi = 0;
+
+  // Choix de la source dupliquee : tout le bureau, un ecran, ou la fenetre au premier plan
+  // (l'agent la fige pour que l'Echo ne saute pas de fenetre quand on clique ailleurs).
+  function choisir(s, silencieux) {
+    src = s;
+    var ps = barre.getElementsByTagName("div");
+    for (var i = 0; i < ps.length; i++) {
+      var d = ps[i].getAttribute("data-src");
+      ps[i].className = "p" + (d === s ? " on" : "");
+    }
+    barre.hidden = false;
+    if (!silencieux) { actif = true; }
+    if (mode === "miroir") {
+      var envoi = { actif: true, src: src };
+      if (src === "fenetre" && hwndChoisi) { envoi.hwnd = hwndChoisi; }
+      poster(envoi);
+      tsVu = -1;
+      texte("");
+      sonde();
+    }
+  }
+  barre.addEventListener("click", function (ev) {
+    var el = ev.target;
+    while (el && el !== barre && !el.getAttribute("data-src")) { el = el.parentNode; }
+    ev.stopPropagation();
+    if (el && el !== barre) {
+      var d = el.getAttribute("data-src");
+      if (d === "choisir") { ouvrirFenetres(); }
+      else if (d === "remplir") { basculerPlein(); }
+      else { choisir(d); }
+    }
+  });
+
+  function poster(objet) {
+    try {
+      return fetch(A + "/kv/miroir", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(objet), keepalive: true
+      });
+    } catch (e) { return null; }
+  }
+
+  function texte(t) {
+    if (!t) { aide.hidden = true; return; }
+    aide.hidden = false;
+    aide.textContent = t;
+  }
+
+  // ---- mode miroir : le pont garde la derniere capture du PC ; on ne telecharge
+  // l'image que quand elle change (sonde /capture/ts, ~50 octets). Cette sonde dit
+  // aussi au pont qu'un lecteur est la : sans elle depuis 30 s, le PC arrete de capturer.
+  function sonde() {
+    clearTimeout(boucle);
+    if (!actif || mode !== "miroir") { return; }
+    fetch(A + "/capture/ts", { cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (o) {
+        echecs = 0;
+        if (!o || !o.ts) { texte("en attente du PC…"); }
+        else if (o.ts !== tsVu) {
+          tsVu = o.ts;
+          img.src = A + "/capture?t=" + encodeURIComponent(o.ts);
+        } else if (dernierImage > 0 && Date.now() - dernierImage > 12000) {
+          texte("l'agent du PC ne capture plus — vérifie qu'il tourne");
+        }
+      })
+      .catch(function () {
+        echecs++;
+        if (echecs > 6) { texte("pont injoignable — nouvelle tentative"); }
+      });
+    boucle = setTimeout(sonde, 250);
+  }
+
+  img.addEventListener("load", function () {
+    img.classList.add("on");
+    dernierImage = Date.now();
+    compte++;
+    texte("");
+  });
+  img.addEventListener("error", function () {
+    img.classList.remove("on");
+    texte("image refusée — nouvelle capture en cours");
+  });
+
+  // debit REEL affiche : images recues sur les 3 dernieres secondes
+  setInterval(function () {
+    var d = (Date.now() - fenetre) / 1000;
+    if (mode === "miroir" && actif) {
+      hud.textContent = "direct · " + (compte / d).toFixed(1).replace(".", ",") + " i/s";
+    }
+    compte = 0;
+    fenetre = Date.now();
+  }, 3000);
+
+  function coupe() {
+    actif = false;
+    poster({ actif: false, src: src });
+    clearTimeout(boucle);
+    hud.textContent = "";
+    barre.hidden = true;
+    texte("direct coupé · toucher pour reprendre");
+  }
+  function reprend() {
+    actif = true;
+    barre.hidden = false;
+    poster({ actif: true, src: src });
+    texte("");
+    if (mode === "miroir") { tsVu = -1; sonde(); }
+  }
+
+  // Double tap = l'image remplit la largeur (rogne le haut/bas) ; le simple tap coupe/relance.
+  // Le simple tap est retarde de 330 ms pour laisser la place au double.
+  var plein = false;
+  var dernierClic = 0, tSimple = null;
+  try { plein = localStorage.getItem("plein") === "1"; } catch (e) { }
+  var pRemplir = document.getElementById("p-remplir");
+  function appliqueRemplissage() {
+    img.classList.toggle("plein", plein);
+    if (pRemplir) { pRemplir.textContent = plein ? "▣ Image entière" : "⤢ Remplir"; }
+    try { localStorage.setItem("plein", plein ? "1" : "0"); } catch (e) { }
+  }
+  function basculerPlein() {
+    plein = !plein;
+    appliqueRemplissage();
+    texte(plein ? "l'image remplit l'écran (bords rognés)" : "image entière visible");
+    clearTimeout(appliqueRemplissage._t);
+    appliqueRemplissage._t = setTimeout(function () { if (actif) { texte(""); } }, 1600);
+  }
+  appliqueRemplissage();
+
+  document.addEventListener("click", function () {
+    var t = Date.now();
+    if (t - dernierClic < 320) {                     // second tap : remplissage
+      clearTimeout(tSimple);
+      dernierClic = 0;
+      plein = !plein;
+      appliqueRemplissage();
+      texte(plein ? "remplissage : toute la largeur" : "image entière");
+      clearTimeout(appliqueRemplissage._t);
+      appliqueRemplissage._t = setTimeout(function () { if (actif) { texte(""); } }, 1400);
+      return;
+    }
+    dernierClic = t;
+    clearTimeout(tSimple);
+    tSimple = setTimeout(function () { if (actif) { coupe(); } else { reprend(); } }, 330);
+  });
+  // quitter l'app doit eteindre le miroir, sinon le PC capture dans le vide
+  // ---- choisir une fenetre du PC : un tap dessus et elle s'affiche seule sur l'Echo
+  var voile = document.getElementById("fen");
+  var voileL = document.getElementById("fen-l");
+  var voileT = document.getElementById("fen-t");
+  document.getElementById("fen-x").addEventListener("click", function (ev) {
+    ev.stopPropagation(); voile.hidden = true;
+  });
+
+  function ouvrirFenetres() {
+    voile.hidden = false;
+    voileT.textContent = "CHOISIR LA FENÊTRE À AFFICHER";
+    voileL.innerHTML = '<div class="vide">lecture des fenêtres du PC…</div>';
+    var t0 = Date.now() / 1000;
+    poster({ actif: true, src: src });          // le miroir continue : la sonde reste active
+    fetch(A + "/kv/pccmd", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: "f" + Date.now().toString(36), cmd: "listefenetres",
+                             ts: Math.round(Date.now() / 1000) })
+    }).catch(function () {});
+    var essais = 0;
+    var attente = setInterval(function () {
+      essais++;
+      fetch(A + "/kv/fenetres", { cache: "no-store" })
+        .then(function (r) { return r.json(); })
+        .then(function (o) {
+          if (o && o.fenetres && o.ts && o.ts >= Math.floor(t0) - 2) {
+            clearInterval(attente);
+            afficherFenetres(o.fenetres);
+          } else if (essais > 12) {
+            clearInterval(attente);
+            voileL.innerHTML = '<div class="vide">pas de réponse du PC — vérifie que ' +
+                               "l'agent tourne (tâche HermesAgentPC).</div>";
+          }
+        })
+        .catch(function () {});
+    }, 1000);
+  }
+
+  function afficherFenetres(liste) {
+    if (!liste.length) {
+      voileL.innerHTML = '<div class="vide">aucune fenêtre ouverte.</div>';
+      return;
+    }
+    voileT.textContent = "CHOISIR LA FENÊTRE À AFFICHER (" + liste.length + ")";
+    voileL.innerHTML = "";
+    liste.forEach(function (f) {
+      var d = document.createElement("div");
+      d.className = "l";
+      var t = document.createElement("span");
+      t.className = "t";
+      t.textContent = f.titre || f.processus || "?";
+      var m = document.createElement("span");
+      m.className = "d";
+      m.textContent = (f.processus || "") + " · " + f.w + "×" + f.h;
+      d.appendChild(t); d.appendChild(m);
+      d.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        hwndChoisi = f.hwnd;
+        voile.hidden = true;
+        choisir("fenetre");
+      });
+      voileL.appendChild(d);
+    });
+  }
+
+  window.addEventListener("pagehide", function () { poster({ actif: false }); });
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) { poster({ actif: false }); }
+  });
+
+  // ---- un flux MJPEG externe reste possible : kv/ecran2 = {"url":"http://..."}
+  fetch(A + "/kv/ecran2", { cache: "no-store" })
+    .then(function (r) { return r.json(); })
+    .then(function (o) {
+      url = (o && o.url) || "";
+      if (url) {
+        mode = "flux";
+        document.getElementById("titre").textContent = "FLUX";
+        poster({ actif: false });
+        img.src = url;
+      } else {
+        choisir(src, true);
+        sonde();
+      }
+    })
+    .catch(function () { choisir(src, true); sonde(); });
+}());
+</script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+{
+  "nom": "Affichage",
+  "ico": "📷",
+  "desc": "Photo ou page envoyée depuis Telegram",
+  "ordre": 9,
+  "cache": true,
+  "cat": "masque"
+}

@@ -1,0 +1,965 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#05070f">
+<title>Orbite</title>
+<style>
+  html,body{
+    margin:0;padding:0;width:100%;height:100%;
+    overflow:hidden;background:#05070f;
+    overscroll-behavior:none;
+  }
+  #c{
+    display:block;width:100vw;height:100vh;
+    image-rendering:auto;
+    touch-action:none;
+    -webkit-user-select:none;user-select:none;
+    -webkit-tap-highlight-color:transparent;
+    cursor:crosshair;
+  }
+</style>
+</head>
+<body>
+<canvas id="c" width="480" height="240"></canvas>
+<script>
+(function () {
+  'use strict';
+
+  /* ------------------------------------------------------------------ *
+   *  ORBITE — systeme solaire neon vectoriel, 100% canvas 2D            *
+   *  Resolution interne 480x240, etiree en 100vw/100vh (pas de pixel art)
+   * ------------------------------------------------------------------ */
+
+  var W = 480, H = 240, CX = 240, CY = 120;
+  var PAS = 1 / 30;                 /* 30 images/s */
+  var MAXP = 8;                     /* planetes max (budget de dessin) */
+
+  var CLE  = new URLSearchParams(location.search).get('k') || '';
+  var BASE = location.pathname.replace(/\/apps\/.*$/, '').replace(/\/$/, '');
+  var URL_KV = BASE + '/a/' + encodeURIComponent(CLE) + '/kv/orbite';
+
+  var CYAN = '#22d3ee', MAGENTA = '#f472b6', AMBRE = '#fbbf24';
+  var TEINTES = [CYAN, MAGENTA, AMBRE];
+  var TEINTES_RGB = [[34, 211, 238], [244, 114, 182], [251, 191, 36]];
+  var OR_RGB = [251, 191, 36];
+
+  function rgba(c, a) {
+    return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a + ')';
+  }
+
+  /* ---------------------------- hasard ------------------------------ */
+  function mulberry(gr) {
+    var s = (gr >>> 0) || 1;
+    return function () {
+      s = (s + 0x6D2B79F5) >>> 0;
+      var x = s;
+      x = Math.imul(x ^ (x >>> 15), x | 1);
+      x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
+      return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  var rnd = mulberry(1);
+  function rEntre(a, b) { return a + (b - a) * rnd(); }
+  function borne(v, a, b) { return v < a ? a : (v > b ? b : v); }
+
+  /* ------------------------- geometrie ------------------------------ */
+  /* carre de la distance point -> segment */
+  function d2Seg(px, py, ax, ay, bx, by) {
+    var dx = bx - ax, dy = by - ay;
+    var l2 = dx * dx + dy * dy;
+    var u = l2 > 1e-9 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0;
+    if (u < 0) u = 0; else if (u > 1) u = 1;
+    var qx = ax + dx * u - px, qy = ay + dy * u - py;
+    return qx * qx + qy * qy;
+  }
+  /* deux segments a moins de r l'un de l'autre ? */
+  function segSeg(ax, ay, bx, by, cx, cy, ex, ey, r2) {
+    if (d2Seg(ax, ay, cx, cy, ex, ey) <= r2) return true;
+    if (d2Seg(bx, by, cx, cy, ex, ey) <= r2) return true;
+    if (d2Seg(cx, cy, ax, ay, bx, by) <= r2) return true;
+    if (d2Seg(ex, ey, ax, ay, bx, by) <= r2) return true;
+    return false;
+  }
+
+  /* --------------------------- etat -------------------------------- */
+  var etat = {
+    highScore: 0,
+    scoreSession: 0,
+    multiplicateur: 1,
+    nbPlanetes: 0,
+    graine: 0
+  };
+
+  var t = 0;                        /* temps de simulation (s) */
+  var planetes = [];
+  var particules = [];              /* table de taille fixe, recyclee */
+  var etincelles = [];
+  var sondes = [];
+  var anneaux = [];
+  var comete = null;
+  var prochaineComete = 999;
+  var prochainTir = 0;
+  var flash = 0;
+  var nbCaptures = 0;   /* compteur de diagnostic (non persiste) */
+
+  var NBPART = 110;
+
+  /* ------------------------ construction ---------------------------- */
+  function poserPlanete(p) {
+    var ca = Math.cos(p.ang), sa = Math.sin(p.ang);
+    var xx = ca * p.a, yy = sa * p.b;
+    var ci = Math.cos(p.incl), si = Math.sin(p.incl);
+    p.px = p.x; p.py = p.y;
+    p.x = CX + xx * ci - yy * si;
+    p.y = CY + xx * si + yy * ci;
+  }
+
+  function nouvellePlanete(a, b, incl, ang, v, r, ci) {
+    var p = {
+      a: a, b: b, incl: incl, ang: ang, v: v, r: r, ci: ci,
+      x: CX, y: CY, px: CX, py: CY,
+      seuil: r * (1.88 + rnd() * 0.18),
+      asp: 0,               /* secondes d'impulsion restantes */
+      refroidi: 0,          /* anti-spam de capture */
+      rings: [],
+      pulse: 0,
+      origine: 0            /* 1 = nee d'une scission */
+    };
+    poserPlanete(p);
+    p.px = p.x; p.py = p.y;
+    return p;
+  }
+
+  function ajouterPlaneteNeuve() {
+    var ci = Math.floor(rnd() * 3);
+    var a = rEntre(46, 96);
+    planetes.push(nouvellePlanete(
+      a, a * rEntre(0.30, 0.46),
+      rnd() * Math.PI, rnd() * Math.PI * 2,
+      rEntre(0.16, 0.42) * (rnd() < 0.25 ? -1 : 1),
+      rEntre(2.6, 3.6), ci
+    ));
+  }
+
+  function scinder(p) {
+    var gerbe = Math.floor(p.r * 4.2);
+    for (var i = 0; i < gerbe; i++) {
+      var ang = rnd() * Math.PI * 2;
+      var sp = 24 + rnd() * 78;
+      ajouterEtincelle(p.x, p.y, Math.cos(ang) * sp, Math.sin(ang) * sp,
+        p.ci, 0.7 + rnd() * 0.8);
+    }
+    etat.scoreSession += 40 * etat.multiplicateur;
+    flash = Math.max(flash, 0.55);
+    p.rings.push({ r: p.r * 1.4, v: 96, a: 0.85 });
+
+    if (planetes.length >= MAXP) {
+      p.r = p.seuil * 0.55;
+      return;
+    }
+
+    var a2 = borne(p.a * rEntre(0.78, 1.12), 34, 100);
+    var enfant = nouvellePlanete(
+      a2, a2 * rEntre(0.30, 0.48),
+      p.incl + rEntre(-0.7, 0.7),
+      p.ang + rEntre(0.7, 1.6),
+      p.v * rEntre(0.72, 1.35) * (rnd() < 0.3 ? -1 : 1),
+      p.seuil * 0.44,
+      rnd() < 0.6 ? p.ci : Math.floor(rnd() * 3)
+    );
+    enfant.origine = 1;
+    enfant.x = p.x; enfant.y = p.y;
+    enfant.px = p.x; enfant.py = p.y;
+    enfant.seuil = enfant.r * (1.88 + rnd() * 0.18);
+    planetes.push(enfant);
+
+    p.r = p.seuil * 0.6;
+    p.pulse = 1;
+  }
+
+  /* ------------------------- particules ----------------------------- */
+  var ventAng = 0.7;
+
+  function respawn(o, premier) {
+    /* radiant lentement variable : les particules filent en nuee coherente */
+    var ang = ventAng + (rnd() - 0.5) * 0.85;
+    var dx = Math.cos(ang), dy = Math.sin(ang);
+    var nx = -dy, ny = dx;
+    var sp = rEntre(55, 130);
+    var off = (rnd() - 0.5) * (W * 0.98);
+    var d0 = premier ? rEntre(0, 300) : 300;
+    o.x = CX + nx * off - dx * d0;
+    o.y = CY + ny * off - dy * d0;
+    o.vx = dx * sp;
+    o.vy = dy * sp;
+    o.ci = Math.floor(rnd() * 3);
+    o.v = sp;
+    o.duree = rEntre(11, 18);
+    o.vie = o.duree;
+    o.ph = rnd() * 6.283;
+  }
+
+  function nouvPart() {
+    var o = { x: 0, y: 0, vx: 0, vy: 0, ci: 0, v: 0, duree: 1, vie: 0, ph: 0, libre: false };
+    return o;
+  }
+
+  function nouvelleEtincelle(x, y, vx, vy, ci, duree, rgb) {
+    if (etincelles.length > 220) return;
+    etincelles.push({
+      x: x, y: y, px: x, py: y, vx: vx, vy: vy,
+      ci: ci, vie: duree, duree: duree,
+      or: rgb ? 1 : 0
+    });
+  }
+  function ajouterEtincelle(x, y, vx, vy, ci, duree) {
+    nouvelleEtincelle(x, y, vx, vy, ci, duree, false);
+  }
+
+  /* --------------------------- monde -------------------------------- */
+  var etoilesFixes = [];
+
+  function construire(graine) {
+    etat.graine = graine >>> 0;
+    rnd = mulberry(etat.graine || 1);
+    t = 0;
+    planetes = [];
+    etincelles = [];
+    sondes = [];
+    anneaux = [];
+    comete = null;
+    flash = 0;
+    prochainTir = 0;
+    prochaineComete = rEntre(60, 150);
+
+    var n = 3 + Math.floor(rnd() * 3);      /* 3 a 5 planetes */
+    for (var i = 0; i < n; i++) ajouterPlaneteNeuve();
+    if (planetes.length < 3) ajouterPlaneteNeuve();
+
+    particules = [];
+    for (var j = 0; j < NBPART; j++) {
+      var o = nouvPart();
+      respawn(o, true);
+      particules.push(o);
+    }
+
+    etoilesFixes = [];
+    for (var k = 0; k < 108; k++) {
+      etoilesFixes.push({
+        x: rnd() * W, y: rnd() * H,
+        g: k % 3,
+        ph: rnd() * 6.283,
+        sp: rEntre(0.35, 1.15),
+        r: rEntre(0.35, 1.05)
+      });
+    }
+    etat.nbPlanetes = planetes.length;
+  }
+
+  /* --------------------------- mise a jour -------------------------- */
+  function maj(dt) {
+    if (!(dt > 0)) return;
+    t += dt;
+    ventAng = 0.7 + 0.85 * Math.sin(t * 0.021) + 0.35 * Math.sin(t * 0.0074 + 2);
+    if (flash > 0) flash = Math.max(0, flash - dt * 1.6);
+
+    /* ---- planetes ---- */
+    var i, j, p, o, d2, seuil2;
+    for (i = 0; i < planetes.length; i++) {
+      p = planetes[i];
+      p.ang += p.v * dt;
+      if (p.ang > 6.283185307) p.ang -= 6.283185307;
+      else if (p.ang < -6.283185307) p.ang += 6.283185307;
+      poserPlanete(p);
+      if (p.asp > 0) {
+        p.asp -= dt;
+        if (p.asp < 0) p.asp = 0;
+        p.pulse += dt;
+        if (p.pulse > 0.55) {
+          p.pulse = 0;
+          p.rings.push({ r: p.r * 1.3, v: 62, a: 0.75 });
+        }
+      } else {
+        p.pulse = 0;
+      }
+      if (p.refroidi > 0) p.refroidi -= dt;
+
+      /* anneaux d'impulsion de la planete */
+      for (j = p.rings.length - 1; j >= 0; j--) {
+        var rg = p.rings[j];
+        rg.r += rg.v * dt;
+        rg.a -= dt * 0.85;
+        if (rg.a <= 0) p.rings.splice(j, 1);
+      }
+    }
+
+    /* ---- particules : integration + attraction ---- */
+    for (i = 0; i < particules.length; i++) {
+      o = particules[i];
+      if (o.vie > 0) {
+        o.vie -= dt;
+        o.x += o.vx * dt;
+        o.y += o.vy * dt;
+        if (o.x < -40 || o.x > W + 40 || o.y < -40 || o.y > H + 40) respawn(o, false);
+        else if (o.vie <= 0) respawn(o, false);
+      } else {
+        respawn(o, false);
+      }
+    }
+
+    /* ---- aspiration des planetes en impulsion ---- */
+    for (i = 0; i < planetes.length; i++) {
+      p = planetes[i];
+      if (p.asp <= 0) continue;
+      var rA = 100, rA2 = rA * rA;
+      for (j = 0; j < particules.length; j++) {
+        o = particules[j];
+        var ddx = p.x - o.x, ddy = p.y - o.y;
+        d2 = ddx * ddx + ddy * ddy;
+        if (d2 < rA2 && d2 > 1) {
+          var inv = 1 / Math.sqrt(d2);
+          var force = (1 - Math.sqrt(d2) / rA) * 210 * dt;
+          o.vx += ddx * inv * force;
+          o.vy += ddy * inv * force;
+          /* amortir pour eviter l'emballement */
+          o.vx *= 0.996; o.vy *= 0.996;
+        }
+      }
+    }
+
+    /* ---- captures par les planetes (sillage) ---- */
+    for (i = 0; i < planetes.length; i++) {
+      p = planetes[i];
+      if (p.refroidi > 0) continue;
+      seuil2 = (p.asp > 0 ? (p.r + 3.4) : (p.r + 2.0));
+      seuil2 *= seuil2;
+      for (j = 0; j < particules.length; j++) {
+        o = particules[j];
+        var ox = o.x - o.vx * dt, oy = o.y - o.vy * dt;
+        if (segSeg(ox, oy, o.x, o.y, p.px, p.py, p.x, p.y, seuil2)) {
+          var ang2 = rnd() * Math.PI * 2;
+          var sp2 = 16 + rnd() * 40;
+          ajouterEtincelle(p.x, p.y, Math.cos(ang2) * sp2, Math.sin(ang2) * sp2, p.ci, 0.42);
+          nbCaptures++;
+          etat.scoreSession += (p.asp > 0 ? 3 : 1) * etat.multiplicateur;
+          p.r += 0.030;
+          p.refroidi = 0.045;
+          respawn(o, false);
+          if (p.r > p.seuil) scinder(p);
+        }
+      }
+    }
+
+    /* ---- etincelles ---- */
+    for (i = etincelles.length - 1; i >= 0; i--) {
+      var e = etincelles[i];
+      e.vie -= dt;
+      if (e.vie <= 0) { etincelles.splice(i, 1); continue; }
+      e.px = e.x; e.py = e.y;
+      e.x += e.vx * dt;
+      e.y += e.vy * dt;
+      e.vx *= 0.965;
+      e.vy *= 0.965;
+    }
+
+    /* ---- sondes ---- */
+    for (i = sondes.length - 1; i >= 0; i--) {
+      var s = sondes[i];
+      if (s.reste > 0) {
+        var pas = s.v * dt;
+        if (pas > s.reste) pas = s.reste;
+        var ax = s.x, ay = s.y;
+        s.x += s.dx * pas;
+        s.y += s.dy * pas;
+        s.reste -= pas;
+        var ddx2 = s.dx * 42, ddy2 = s.dy * 42;
+        if (s.trace.length > 9) s.trace.shift();
+        s.trace.push({ x: s.x, y: s.y });
+        /* capture de tout ce qui est traverse */
+        for (j = 0; j < particules.length; j++) {
+          o = particules[j];
+          var ox2 = o.x - o.vx * dt, oy2 = o.y - o.vy * dt;
+          if (segSeg(ax, ay, s.x, s.y, ox2, oy2, o.x, o.y, 72)) {
+            var a3 = rnd() * Math.PI * 2;
+            var s3 = 18 + rnd() * 46;
+            ajouterEtincelle(o.x, o.y, Math.cos(a3) * s3, Math.sin(a3) * s3, 1, 0.5);
+            nbCaptures++;
+            etat.scoreSession += 3 * etat.multiplicateur;
+            respawn(o, false);
+          }
+        }
+        if (s.reste <= 0) s.life = 0.3;
+      } else {
+        s.life -= dt;
+        if (s.life <= 0) sondes.splice(i, 1);
+      }
+    }
+
+    /* ---- anneaux libres (retour au tap) ---- */
+    for (i = anneaux.length - 1; i >= 0; i--) {
+      var an = anneaux[i];
+      an.r += an.v * dt;
+      an.a -= dt * 1.4;
+      if (an.a <= 0) anneaux.splice(i, 1);
+    }
+
+    /* ---- comete doree ---- */
+    if (comete) {
+      var c = comete;
+      c.x += c.vx * dt;
+      c.y += c.vy * dt;
+      c.vie -= dt;
+      if (c.trace.length > 15) c.trace.shift();
+      c.trace.push({ x: c.x, y: c.y });
+      if (c.vie <= 0 || c.x < -70 || c.x > W + 70 || c.y < -70 || c.y > H + 70) {
+        comete = null;
+        prochaineComete = t + rEntre(60, 150);
+      }
+    } else if (t > prochaineComete) {
+      lancerComete();
+    }
+
+    /* ---- record ---- */
+    if (etat.scoreSession > etat.highScore) etat.highScore = Math.floor(etat.scoreSession);
+    etat.nbPlanetes = planetes.length;
+  }
+
+  function lancerComete() {
+    var sens = rnd() < 0.5 ? 1 : -1;
+    var y0 = rEntre(H * 0.12, H * 0.88);
+    var pente = rEntre(-0.34, 0.34);
+    var vx = sens * 118;
+    comete = {
+      x: sens > 0 ? -26 : W + 26,
+      y: y0,
+      vx: vx,
+      vy: vx * pente,
+      vie: 5,
+      trace: [],
+      pris: false,
+      ph: 0
+    };
+    for (var i = 0; i < 6; i++) comete.trace.push({ x: comete.x, y: comete.y });
+  }
+
+  function impulsion(p) {
+    p.asp = 6;
+    p.pulse = 0.55;
+    p.rings.push({ r: p.r * 1.2, v: 74, a: 0.9 });
+    for (var i = 0; i < 8; i++) {
+      var a = (i / 8) * Math.PI * 2;
+      ajouterEtincelle(p.x, p.y, Math.cos(a) * 46, Math.sin(a) * 46, p.ci, 0.55);
+    }
+  }
+
+  function lancerSonde(mx, my) {
+    if (t < prochainTir) return false;
+    if (sondes.length >= 3) sondes.shift();
+    var dx = mx - CX, dy = my - CY;
+    var d = Math.sqrt(dx * dx + dy * dy) || 1;
+    sondes.push({
+      x: CX, y: CY, dx: dx / d, dy: dy / d,
+      v: 280, reste: borne(d, 12, 420), life: 0.3,
+      trace: [{ x: CX, y: CY }]
+    });
+    prochainTir = t + 2;
+    anneaux.push({ x: CX, y: CY, r: 3, v: 150, a: 0.6, ci: 0 });
+    return true;
+  }
+
+  function taper(mx, my) {
+    /* comete d'abord : elle est petite et fugace */
+    if (comete && !comete.pris) {
+      var dxc = comete.x - mx, dyc = comete.y - my;
+      if (dxc * dxc + dyc * dyc < 19 * 19) {
+        comete.pris = true;
+        etat.multiplicateur += 1;
+        etat.scoreSession += 150 * etat.multiplicateur;
+        flash = 1;
+        for (var i = 0; i < 26; i++) {
+          var a = rnd() * Math.PI * 2, sp = 30 + rnd() * 96;
+          nouvelleEtincelle(comete.x, comete.y, Math.cos(a) * sp, Math.sin(a) * sp, 0, 0.9 + rnd() * 0.6, true);
+        }
+        anneaux.push({ x: comete.x, y: comete.y, r: 4, v: 130, a: 0.95, ci: 5 });
+        comete = null;
+        prochaineComete = t + rEntre(60, 150);
+        return 'comete';
+      }
+    }
+    /* planete : cible large (l'ecran est etire 2x) */
+    var meilleure = null, m2 = 1e9;
+    for (var k = 0; k < planetes.length; k++) {
+      var p = planetes[k];
+      var dx = p.x - mx, dy = p.y - my;
+      var d2 = dx * dx + dy * dy;
+      var rayon = Math.max(p.r * 2.3, 13);
+      if (d2 < rayon * rayon && d2 < m2) { m2 = d2; meilleure = p; }
+    }
+    if (meilleure) { impulsion(meilleure); return 'planete'; }
+    /* vide : sonde */
+    if (lancerSonde(mx, my)) return 'sonde';
+    anneaux.push({ x: mx, y: my, r: 2, v: 40, a: 0.35, ci: 1 });
+    return 'rien';
+  }
+
+  /* nebuleuses pre-rendues : 3 taches douces, un seul drawImage par tache */
+  var nebuleuses = (function () {
+    try {
+      var tab = [];
+      for (var i = 0; i < 3; i++) {
+        var cv = document.createElement('canvas');
+        cv.width = 96; cv.height = 96;
+        var c2 = cv.getContext('2d');
+        if (!c2) return null;
+        var gr = c2.createRadialGradient(48, 48, 0, 48, 48, 48);
+        gr.addColorStop(0, rgba(TEINTES_RGB[i], 1));
+        gr.addColorStop(0.40, rgba(TEINTES_RGB[i], 0.30));
+        gr.addColorStop(1, rgba(TEINTES_RGB[i], 0));
+        c2.fillStyle = gr;
+        c2.fillRect(0, 0, 96, 96);
+        tab.push(cv);
+      }
+      return tab;
+    } catch (e) { return null; }
+  })();
+
+  /* nombre court : 6 482 / 128 k / 1,4 M */
+  function court(n) {
+    n = Math.floor(n);
+    if (n < 100000) return String(n);
+    if (n < 1000000) return Math.floor(n / 1000) + ' k';
+    return (Math.floor(n / 100000) / 10).toFixed(1).replace('.', ',') + ' M';
+  }
+
+  /* ---------------------------- dessin ------------------------------ */
+  function halo(g, x, y, r, rgb, a) {
+    g.fillStyle = rgba(rgb, a);
+    g.beginPath();
+    g.arc(x, y, r, 0, 6.2832);
+    g.fill();
+  }
+
+  function dessiner(cible) {
+    var g = cible || ctx;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = 'source-over';
+
+    /* --- fond --- */
+    g.fillStyle = '#05070f';
+    g.fillRect(0, 0, W, H);
+
+    g.globalCompositeOperation = 'lighter';
+
+    /* --- nebuleuses qui derivent (mouvement permanent) --- */
+    var i, j;
+    for (i = 0; i < 3; i++) {
+      var nx = CX + Math.cos(t * (0.031 + i * 0.017) + i * 2.1) * (72 + i * 38);
+      var ny = CY + Math.sin(t * (0.024 + i * 0.013) + i * 1.3) * (28 + i * 16);
+      var rn = 92 + i * 22;
+      if (nebuleuses) {
+        g.globalAlpha = 0.085;
+        g.drawImage(nebuleuses[i], nx - rn, ny - rn, rn * 2, rn * 2);
+        g.globalAlpha = 1;
+      } else {
+        g.fillStyle = rgba(TEINTES_RGB[i], 0.030);
+        g.beginPath();
+        g.arc(nx, ny, rn, 0, 6.2832);
+        g.fill();
+      }
+    }
+
+    /* --- etoiles fixes scintillantes (3 groupes = 3 remplissages) --- */
+    for (var b = 0; b < 3; b++) {
+      var al = 0.30 + 0.30 * (0.5 + 0.5 * Math.sin(t * 0.9 + b * 2.09));
+      g.fillStyle = rgba([200, 230, 245], al);
+      g.beginPath();
+      for (i = 0; i < etoilesFixes.length; i++) {
+        var ef = etoilesFixes[i];
+        if (ef.g !== b) continue;
+        var rr = ef.r * (0.7 + 0.5 * (0.5 + 0.5 * Math.sin(t * ef.sp + ef.ph)));
+        g.moveTo(ef.x + rr, ef.y);
+        g.arc(ef.x, ef.y, rr, 0, 6.2832);
+      }
+      g.fill();
+    }
+
+    /* --- orbites (polylignes, pas d'ellipse() pour la compatibilite) --- */
+    g.lineWidth = 1;
+    for (i = 0; i < planetes.length; i++) {
+      var po = planetes[i];
+      var ci = Math.cos(po.incl), si = Math.sin(po.incl);
+      g.strokeStyle = rgba(TEINTES_RGB[po.ci], po.origine ? 0.12 : 0.19);
+      g.beginPath();
+      for (j = 0; j <= 44; j++) {
+        var a2 = (j / 44) * 6.2832;
+        var xx = Math.cos(a2) * po.a, yy = Math.sin(a2) * po.b;
+        var px2 = CX + xx * ci - yy * si, py2 = CY + xx * si + yy * ci;
+        if (j === 0) g.moveTo(px2, py2); else g.lineTo(px2, py2);
+      }
+      g.stroke();
+    }
+
+    /* --- etoile centrale qui pulse --- */
+    var pul = 0.92 + 0.09 * Math.sin(t * 1.55) + 0.045 * Math.sin(t * 3.3 + 1.2);
+    var rb = 17.5 * pul;
+    halo(g, CX, CY, rb * 3.8, TEINTES_RGB[0], 0.034);
+    halo(g, CX, CY, rb * 2.3, TEINTES_RGB[0], 0.055);
+    halo(g, CX, CY, rb * 1.35, [120, 235, 250], 0.13);
+    halo(g, CX, CY, rb * 0.62, [190, 250, 255], 0.55);
+    halo(g, CX, CY, rb * 0.30, [255, 255, 255], 0.95);
+
+    /* couronne : 2 arcs fins qui tournent */
+    g.lineWidth = 1;
+    g.strokeStyle = rgba(TEINTES_RGB[0], 0.28);
+    g.beginPath();
+    g.arc(CX, CY, rb * 2.05, t * 0.5, t * 0.5 + 1.9);
+    g.stroke();
+    g.strokeStyle = rgba(TEINTES_RGB[1], 0.20);
+    g.beginPath();
+    g.arc(CX, CY, rb * 2.55, -t * 0.36, -t * 0.36 + 1.25);
+    g.stroke();
+
+    /* --- particules (regroupees par teinte : 9 appels en tout) --- */
+    g.lineCap = 'round';
+    for (var c = 0; c < 3; c++) {
+      var rgb = TEINTES_RGB[c];
+      /* trainee large et faible */
+      g.strokeStyle = rgba(rgb, 0.10);
+      g.lineWidth = 2.4;
+      g.beginPath();
+      for (i = 0; i < particules.length; i++) {
+        var o = particules[i];
+        if (o.ci !== c) continue;
+        g.moveTo(o.x, o.y);
+        g.lineTo(o.x - o.vx * 0.085, o.y - o.vy * 0.085);
+      }
+      g.stroke();
+      /* filet net */
+      g.strokeStyle = rgba(rgb, 0.68);
+      g.lineWidth = 1;
+      g.beginPath();
+      for (i = 0; i < particules.length; i++) {
+        var o2 = particules[i];
+        if (o2.ci !== c) continue;
+        g.moveTo(o2.x, o2.y);
+        g.lineTo(o2.x - o2.vx * 0.135, o2.y - o2.vy * 0.135);
+      }
+      g.stroke();
+      /* tetes lumineuses */
+      g.fillStyle = rgba([225, 252, 255], 0.38);
+      g.beginPath();
+      for (i = 0; i < particules.length; i++) {
+        var o3 = particules[i];
+        if (o3.ci !== c) continue;
+        g.moveTo(o3.x + 0.7, o3.y);
+        g.arc(o3.x, o3.y, 0.7, 0, 6.2832);
+      }
+      g.fill();
+    }
+
+    /* --- etincelles (3 remplissages groupes + or) --- */
+    for (var c2 = 0; c2 < 3; c2++) {
+      g.fillStyle = rgba(TEINTES_RGB[c2], 0.85);
+      g.beginPath();
+      for (i = 0; i < etincelles.length; i++) {
+        var e = etincelles[i];
+        if (e.or || e.ci !== c2) continue;
+        var rr2 = 0.7 + 1.5 * (e.vie / e.duree);
+        g.moveTo(e.x + rr2, e.y);
+        g.arc(e.x, e.y, rr2, 0, 6.2832);
+      }
+      g.fill();
+    }
+    g.fillStyle = rgba(OR_RGB, 0.9);
+    g.beginPath();
+    for (i = 0; i < etincelles.length; i++) {
+      var e1 = etincelles[i];
+      if (!e1.or) continue;
+      var rr3 = 0.8 + 1.8 * (e1.vie / e1.duree);
+      g.moveTo(e1.x + rr3, e1.y);
+      g.arc(e1.x, e1.y, rr3, 0, 6.2832);
+    }
+    g.fill();
+
+    /* --- sondes --- */
+    for (i = 0; i < sondes.length; i++) {
+      var s = sondes[i];
+      var alv = s.reste > 0 ? 1 : Math.max(0, s.life / 0.3);
+      if (s.trace.length > 1) {
+        g.strokeStyle = rgba(TEINTES_RGB[0], 0.30 * alv);
+        g.lineWidth = 3.2;
+        g.beginPath();
+        g.moveTo(s.trace[0].x, s.trace[0].y);
+        for (j = 1; j < s.trace.length; j++) g.lineTo(s.trace[j].x, s.trace[j].y);
+        g.stroke();
+        g.strokeStyle = rgba([240, 255, 255], 0.85 * alv);
+        g.lineWidth = 1.1;
+        g.beginPath();
+        g.moveTo(s.trace[0].x, s.trace[0].y);
+        for (j = 1; j < s.trace.length; j++) g.lineTo(s.trace[j].x, s.trace[j].y);
+        g.stroke();
+      }
+      halo(g, s.x, s.y, 7.5, TEINTES_RGB[0], 0.13 * alv);
+      halo(g, s.x, s.y, 2.6, [230, 255, 255], 0.9 * alv);
+    }
+
+    /* --- planetes --- */
+    for (i = 0; i < planetes.length; i++) {
+      var p = planetes[i];
+      var pr = p.r;
+      var rgbp = TEINTES_RGB[p.ci];
+
+      /* halos sans shadowBlur */
+      halo(g, p.x, p.y, pr * 3.5, rgbp, p.asp > 0 ? 0.085 : 0.045);
+      halo(g, p.x, p.y, pr * 1.95, rgbp, p.asp > 0 ? 0.20 : 0.14);
+      halo(g, p.x, p.y, pr, rgbp, 0.85);
+      halo(g, p.x, p.y, pr * 0.44, [255, 255, 255], 0.9);
+
+      /* sillage courbe : 3 points sur l'orbite, 1 seul trace */
+      var cq = Math.cos(p.incl), sq = Math.sin(p.incl);
+      g.strokeStyle = rgba(rgbp, 0.30);
+      g.lineWidth = Math.max(1, pr * 0.55);
+      g.beginPath();
+      for (var kq = 1; kq <= 3; kq++) {
+        var aq = p.ang - (p.v >= 0 ? 1 : -1) * 0.085 * kq;
+        var xq = Math.cos(aq) * p.a, yq = Math.sin(aq) * p.b;
+        var qx = CX + xq * cq - yq * sq, qy = CY + xq * sq + yq * cq;
+        if (kq === 1) g.moveTo(qx, qy); else g.lineTo(qx, qy);
+      }
+      g.lineTo(p.x, p.y);
+      g.stroke();
+
+      /* disque d'aspiration */
+      if (p.asp > 0) {
+        var po2 = 0.5 + 0.5 * Math.sin(t * 6.5);
+        halo(g, p.x, p.y, 100 * (0.94 + 0.06 * po2), rgbp, 0.022);
+      }
+      /* anneaux d'impulsion */
+      for (j = 0; j < p.rings.length; j++) {
+        var rp = p.rings[j];
+        g.strokeStyle = rgba(rgbp, rp.a * 0.7);
+        g.lineWidth = 1.4;
+        g.beginPath();
+        g.arc(p.x, p.y, rp.r, 0, 6.2832);
+        g.stroke();
+      }
+    }
+
+    /* --- anneaux libres --- */
+    for (i = 0; i < anneaux.length; i++) {
+      var an = anneaux[i];
+      g.strokeStyle = rgba(an.ci === 5 ? OR_RGB : (an.ci === 1 ? TEINTES_RGB[1] : TEINTES_RGB[0]), an.a * 0.8);
+      g.lineWidth = 1.5;
+      g.beginPath();
+      g.arc(an.x, an.y, an.r, 0, 6.2832);
+      g.stroke();
+    }
+
+    /* --- comete doree --- */
+    if (comete) {
+      var cc = comete;
+      var puls = 0.8 + 0.2 * Math.sin(t * 9);
+      if (cc.trace.length > 1) {
+        g.strokeStyle = rgba(OR_RGB, 0.14);
+        g.lineWidth = 5;
+        g.beginPath();
+        g.moveTo(cc.trace[0].x, cc.trace[0].y);
+        for (j = 1; j < cc.trace.length; j++) g.lineTo(cc.trace[j].x, cc.trace[j].y);
+        g.stroke();
+        g.strokeStyle = rgba([255, 235, 170], 0.7);
+        g.lineWidth = 1.3;
+        g.beginPath();
+        g.moveTo(cc.trace[0].x, cc.trace[0].y);
+        for (j = 1; j < cc.trace.length; j++) g.lineTo(cc.trace[j].x, cc.trace[j].y);
+        g.stroke();
+      }
+      halo(g, cc.x, cc.y, 15 * puls, OR_RGB, 0.10);
+      halo(g, cc.x, cc.y, 8 * puls, OR_RGB, 0.22);
+      halo(g, cc.x, cc.y, 3.4 * puls, [255, 246, 200], 0.95);
+      /* petit losange de visee */
+      g.strokeStyle = rgba(OR_RGB, 0.5);
+      g.lineWidth = 1;
+      g.beginPath();
+      g.moveTo(cc.x, cc.y - 13 * puls);
+      g.lineTo(cc.x + 13 * puls, cc.y);
+      g.lineTo(cc.x, cc.y + 13 * puls);
+      g.lineTo(cc.x - 13 * puls, cc.y);
+      g.lineTo(cc.x, cc.y - 13 * puls);
+      g.stroke();
+    }
+
+    /* --- flash de capture de comete --- */
+    if (flash > 0) {
+      g.fillStyle = rgba(OR_RGB, flash * 0.10);
+      g.fillRect(0, 0, W, H);
+    }
+
+    /* ------------------------------ HUD ------------------------------ */
+    g.globalCompositeOperation = 'source-over';
+    g.textBaseline = 'alphabetic';
+    g.textAlign = 'left';
+
+    var txt = court(etat.scoreSession);
+    var taille = txt.length > 6 ? 21 : (txt.length > 4 ? 24 : 28);
+    g.font = '200 ' + taille + 'px "Helvetica Neue",Roboto,Arial,sans-serif';
+
+    /* halo du chiffre : 2 copies floues simulees */
+    g.fillStyle = rgba(TEINTES_RGB[0], 0.16);
+    g.fillText(txt, 15, 33);
+    g.fillStyle = rgba([150, 245, 255], 0.32);
+    g.fillText(txt, 14, 32);
+    g.fillStyle = 'rgba(232,252,255,0.96)';
+    g.fillText(txt, 14, 32);
+
+    g.font = '200 10px "Helvetica Neue",Roboto,Arial,sans-serif';
+    g.fillStyle = rgba(OR_RGB, 0.78);
+    g.fillText('x' + etat.multiplicateur + '  \u00b7  record ' + court(etat.highScore), 14, 46);
+
+    g.textAlign = 'right';
+    g.fillStyle = rgba(TEINTES_RGB[0], 0.42);
+    g.fillText(planetes.length + ' plan\u00e8tes', W - 13, 22);
+    g.textAlign = 'left';
+    g.globalCompositeOperation = 'source-over';
+  }
+
+  /* -------------------------- persistance ---------------------------- */
+  function sauver() {
+    if (!URL_KV) return;
+    try {
+      etat.nbPlanetes = planetes.length;
+      etat.scoreSession = Math.floor(etat.scoreSession);
+      fetch(URL_KV, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(etat),
+        cache: 'no-store'
+      })['catch'](function () {});
+    } catch (e) { /* jamais bloquant */ }
+  }
+
+  function charger() {
+    if (!URL_KV) return;
+    try {
+      fetch(URL_KV, { cache: 'no-store' })
+        .then(function (r) { return r.json(); })
+        .then(function (o) {
+          if (!o || typeof o !== 'object') return;
+          if (typeof o.highScore === 'number' && isFinite(o.highScore))
+            etat.highScore = Math.max(0, Math.floor(o.highScore));
+          if (typeof o.scoreSession === 'number' && isFinite(o.scoreSession))
+            etat.scoreSession = Math.max(0, Math.floor(o.scoreSession));
+          if (typeof o.multiplicateur === 'number' && isFinite(o.multiplicateur))
+            etat.multiplicateur = Math.max(1, Math.floor(o.multiplicateur));
+          var g2 = (typeof o.graine === 'number' && isFinite(o.graine)) ? (o.graine >>> 0) : 0;
+          if (g2 && g2 !== etat.graine) construire(g2);
+          var nbp = Math.floor(o.nbPlanetes || 0);
+          var garde = 0;
+          while (nbp > planetes.length && planetes.length < MAXP && garde++ < 16) {
+            var src = planetes[planetes.length - 1];
+            var a2 = borne(src.a * rEntre(0.8, 1.1), 34, 100);
+            var enf = nouvellePlanete(a2, a2 * rEntre(0.3, 0.48),
+              src.incl + rEntre(-0.6, 0.6), rEntre(0, 6.28),
+              src.v * rEntre(0.8, 1.25), src.seuil * 0.5,
+              Math.floor(rnd() * 3));
+            enf.seuil = enf.r * (1.88 + rnd() * 0.18);
+            planetes.push(enf);
+          }
+          etat.nbPlanetes = planetes.length;
+        })['catch'](function () { /* demarrage quand meme */ });
+    } catch (e) { /* demarrage quand meme */ }
+  }
+
+  /* ----------------------------- boucle ------------------------------ */
+  var cvs = document.getElementById('c');
+  var ctx = cvs.getContext('2d');
+  var dernier = 0, acc = 0;
+
+  function boucle(ts) {
+    requestAnimationFrame(boucle);
+    if (!dernier) { dernier = ts; return; }
+    var d = (ts - dernier) / 1000;
+    dernier = ts;
+    if (d > 0.3) d = 0.3;
+    acc += d;
+    var n = 0;
+    while (acc >= PAS && n < 3) { maj(PAS); acc -= PAS; n++; }
+    if (acc > PAS * 4) acc = 0;
+    if (n > 0) dessiner(null);
+  }
+
+  /* -------------------------- interaction --------------------------- */
+  function versInterne(ev) {
+    var r = cvs.getBoundingClientRect();
+    var rw = r.width || 1, rh = r.height || 1;
+    return {
+      x: (ev.clientX - r.left) * (W / rw),
+      y: (ev.clientY - r.top) * (H / rh)
+    };
+  }
+
+  var appuye = false;
+
+  cvs.addEventListener('pointerdown', function (ev) {
+    if (appuye) return false;
+    appuye = true;
+    try { cvs.setPointerCapture(ev.pointerId); } catch (e) {}
+    var q = versInterne(ev);
+    taper(q.x, q.y);                 /* reaction immediate : jamais de tap perdu */
+    ev.preventDefault();
+    return false;
+  }, { passive: false });
+
+  cvs.addEventListener('pointerup', function (ev) {
+    appuye = false;
+    ev.preventDefault();
+    return false;
+  }, { passive: false });
+
+  cvs.addEventListener('pointercancel', function () {
+    appuye = false;
+  });
+
+  cvs.addEventListener('contextmenu', function (ev) { ev.preventDefault(); return false; });
+
+  /* --------------------------- demarrage ---------------------------- */
+  var graine0 = (Date.now() ^ (Math.floor(Math.random() * 0x7fffffff))) >>> 0;
+  construire(graine0);
+  charger();
+
+  setInterval(sauver, 20000);
+  window.addEventListener('pagehide', sauver);
+  window.addEventListener('beforeunload', sauver);
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') sauver();
+  });
+  window.addEventListener('blur', sauver);
+
+  requestAnimationFrame(boucle);
+
+  /* accroche de test (inoffensive en production) */
+  if (typeof globalThis !== 'undefined') {
+    globalThis.__orbite = {
+      maj: maj,
+      dessiner: dessiner,
+      taper: taper,
+      etat: etat,
+      construire: construire,
+      planetes: function () { return planetes; },
+      particules: function () { return particules; },
+      etincelles: function () { return etincelles; },
+      sondes: function () { return sondes; },
+      comete: function () { return comete; },
+      forcerComete: lancerComete,
+      sauver: sauver,
+      charger: charger,
+      temps: function () { return t; },
+      captures: function () { return nbCaptures; }
+    };
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Iceberg</title>
+<style>
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; background: #e9f4fb;
+    touch-action: none; -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="c" width="480" height="240"></canvas>
+<script>
+/* =========================================================================
+   ICEBERG — un pigeon sur la banquise, des pigeons qui passent et qui font
+   caca, il faut esquiver. Canvas 2D pur, aucune dépendance, 480x240 internes
+   agrandis en CSS : l'écran de l'Echo fait 960x480.
+
+   Pilotage : tactile (touche l'endroit où tu veux aller), clavier (flèches),
+   et — quand le kiosque aura la permission caméra/micro — voix (« gauche » /
+   « droite ») et mains levées devant la caméra. La couche d'entrée est
+   séparée du jeu : si la permission manque, on reste en tactile sans bug.
+   ========================================================================= */
+(function () {
+  'use strict';
+
+  var LW = 480, LH = 240, SOL = 180;      /* sol = banquise */
+  var cv = document.getElementById('c');
+  var g = cv.getContext('2d');
+  var TAU = Math.PI * 2;
+
+  /* ---- état --------------------------------------------------------- */
+  var P = {
+    etat: 'accueil',            /* accueil | jeu | perdu */
+    x: LW / 2, cible: LW / 2,
+    vx: 0, dir: 1, pas: 0,
+    score: 0, best: 0, t: 0, choc: 0, sursaut: 0
+  };
+  var pigeons = [];             /* {x,y,dir,v,f,prochain} */
+  var poops = [];               /* {x,y,vy,vx} */
+  var eclats = [];              /* {x,y,age,taille} */
+  var mode = 'TACTILE';
+  var dernier = 0;
+
+  /* ---- utils -------------------------------------------------------- */
+  function born(x, a, b) { return x < a ? a : (x > b ? b : x); }
+  function rnd(a, b) { return a + Math.random() * (b - a); }
+
+  /* ---- décor -------------------------------------------------------- */
+  var ciel = g.createLinearGradient(0, 0, 0, SOL);
+  ciel.addColorStop(0, '#d8edfa');
+  ciel.addColorStop(0.5, '#eaf6fc');
+  ciel.addColorStop(1, '#fbfdff');
+
+  var nuages = [];
+  for (var i = 0; i < 4; i++) {
+    nuages.push({ x: rnd(0, LW), y: rnd(18, 70), e: rnd(16, 34), v: rnd(2, 6) });
+  }
+
+  function dessinerCiel(dt) {
+    g.fillStyle = ciel;
+    g.fillRect(0, 0, LW, SOL);
+    g.fillStyle = 'rgba(255,255,255,0.75)';
+    for (var i = 0; i < nuages.length; i++) {
+      var n = nuages[i];
+      n.x += n.v * dt;
+      if (n.x > LW + 40) { n.x = -40; n.y = rnd(18, 70); }
+      g.beginPath();
+      g.ellipse(n.x, n.y, n.e, n.e * 0.42, 0, 0, TAU);
+      g.ellipse(n.x + n.e * 0.7, n.y + 2, n.e * 0.66, n.e * 0.32, 0, 0, TAU);
+      g.fill();
+    }
+  }
+
+  function dessinerSol() {
+    /* mer très pâle puis banquise */
+    g.fillStyle = '#e3f0f9';
+    g.fillRect(0, SOL - 14, LW, LH - SOL + 14);
+    g.fillStyle = '#ffffff';
+    g.beginPath();
+    g.moveTo(0, SOL + 2);
+    var x = 0, s = 11;
+    while (x < LW) {
+      g.quadraticCurveTo(x + s / 2, SOL - 2, x + s, SOL + 2);
+      x += s;
+    }
+    g.lineTo(LW, LH); g.lineTo(0, LH);
+    g.closePath(); g.fill();
+    /* icebergs lointains, très pâles */
+    g.fillStyle = 'rgba(255,255,255,0.95)';
+    g.beginPath(); g.moveTo(58, SOL - 13); g.lineTo(74, SOL - 30); g.lineTo(92, SOL - 13); g.closePath(); g.fill();
+    g.beginPath(); g.moveTo(360, SOL - 13); g.lineTo(372, SOL - 24); g.lineTo(386, SOL - 13); g.closePath(); g.fill();
+    g.fillStyle = 'rgba(186,219,238,0.65)';
+    g.beginPath(); g.moveTo(74, SOL - 30); g.lineTo(80, SOL - 18); g.lineTo(68, SOL - 13); g.lineTo(58, SOL - 13); g.closePath(); g.fill();
+    /* fissures de glace sous les pieds */
+    g.strokeStyle = 'rgba(186,219,238,0.5)'; g.lineWidth = 1;
+    g.beginPath();
+    g.moveTo(30, SOL + 16); g.lineTo(46, SOL + 13); g.lineTo(62, SOL + 17);
+    g.moveTo(300, SOL + 22); g.lineTo(322, SOL + 19); g.lineTo(340, SOL + 23);
+    g.stroke();
+    /* ombre bleue sous la banquise */
+    g.fillStyle = 'rgba(163,205,228,0.55)';
+    g.fillRect(0, SOL + 6, LW, 3);
+  }
+
+  /* ---- dessins ------------------------------------------------------ */
+  function dessinerPigeon(x, y, dir, e, battement) {
+    g.save();
+    g.translate(x, y);
+    g.scale(dir * e, e);
+
+    /* queue */
+    g.fillStyle = '#6f7c8c';
+    g.beginPath();
+    g.moveTo(-9, -6); g.lineTo(-19, -2); g.lineTo(-18, 2); g.lineTo(-8, 0);
+    g.closePath(); g.fill();
+
+    /* corps */
+    g.fillStyle = '#8d9aa9';
+    g.beginPath(); g.ellipse(-1, -6, 11, 8, -0.12, 0, TAU); g.fill();
+
+    /* ventre clair */
+    g.fillStyle = '#dfe7ee';
+    g.beginPath(); g.ellipse(1, -3, 8.2, 5, -0.1, 0, TAU); g.fill();
+
+    /* aile */
+    g.fillStyle = battement === undefined ? '#77869a' : '#6b7c92';
+    g.beginPath(); g.ellipse(-2, -7, 7.5, 4.6, -0.25, 0, TAU); g.fill();
+
+    /* cou irisé */
+    g.fillStyle = '#6d9fae';
+    g.beginPath(); g.ellipse(6, -11, 4.4, 4.6, 0.25, 0, TAU); g.fill();
+
+    /* tête */
+    g.fillStyle = '#93a1b1';
+    g.beginPath(); g.arc(8.4, -15, 5.2, 0, TAU); g.fill();
+    /* bec */
+    g.fillStyle = '#e2a13c';
+    g.beginPath(); g.moveTo(12.6, -15.6); g.lineTo(19, -13.4); g.lineTo(12.6, -12.2);
+    g.closePath(); g.fill();
+    /* oeil */
+    g.fillStyle = '#20262e';
+    g.beginPath(); g.arc(10, -16.4, 1.5, 0, TAU); g.fill();
+    /* pattes */
+    g.strokeStyle = '#d08a34'; g.lineWidth = 1.6; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(-1, 1); g.lineTo(-2, 5); g.moveTo(3, 1); g.lineTo(3.4, 5); g.stroke();
+    g.restore();
+  }
+
+  function dessinerPigeonVolant(p) {
+    var b = Math.sin(p.f * 9) * 0.55;      /* battement */
+    g.save();
+    g.translate(p.x, p.y);
+    g.scale(p.dir * 1.35, 1.35);
+    /* ailes */
+    g.fillStyle = '#67788c';
+    g.beginPath(); g.ellipse(-1, -2 + b * 3, 9, 3.4, -0.5 * b, 0, TAU); g.fill();
+    g.beginPath(); g.ellipse(-1, -2 - b * 3, 9, 3.4, 0.5 * b, 0, TAU); g.fill();
+    /* corps */
+    g.fillStyle = '#7d8d9f';
+    g.beginPath(); g.ellipse(0, 0, 8, 4.6, 0, 0, TAU); g.fill();
+    /* queue */
+    g.fillStyle = '#6f7c8c';
+    g.beginPath(); g.moveTo(-7, -1); g.lineTo(-15, -3); g.lineTo(-15, 2); g.lineTo(-6, 2);
+    g.closePath(); g.fill();
+    /* tête */
+    g.fillStyle = '#8b9aac';
+    g.beginPath(); g.arc(7, -2.4, 3.6, 0, TAU); g.fill();
+    g.fillStyle = '#e2a13c';
+    g.beginPath(); g.moveTo(10, -2.8); g.lineTo(14.5, -1.6); g.lineTo(10, -0.6);
+    g.closePath(); g.fill();
+    g.fillStyle = '#20262e';
+    g.beginPath(); g.arc(8, -3.4, 1.1, 0, TAU); g.fill();
+    g.restore();
+  }
+
+  function dessinerCaca(x, y, r) {
+    g.fillStyle = '#6b4a2f';
+    g.beginPath();
+    g.ellipse(x, y, r * 0.9, r * 0.62, 0, 0, TAU);
+    g.ellipse(x + r * 0.35, y - r * 0.35, r * 0.55, r * 0.42, 0.5, 0, TAU);
+    g.fill();
+    g.fillStyle = 'rgba(255,255,255,0.85)';
+    g.beginPath();
+    g.ellipse(x + r * 0.2, y - r * 0.6, r * 0.28, r * 0.2, 0.4, 0, TAU);
+    g.fill();
+  }
+
+  /* ---- jeu ---------------------------------------------------------- */
+  function remiseAZero() {
+    P.x = LW / 2; P.cible = LW / 2; P.dir = 1; P.vx = 0;
+    P.score = 0; P.t = 0; P.choc = 0; P.sursaut = 0;
+    pigeons = []; poops = []; eclats = [];
+    for (var i = 0; i < 3; i++) ajouterPigeon(3 + i * 1.6);
+  }
+
+  function ajouterPigeon(delai) {
+    var sens = Math.random() < 0.5 ? 1 : -1;
+    pigeons.push({
+      x: sens > 0 ? -20 : LW + 20,
+      y: rnd(30, 92),
+      dir: sens,
+      v: rnd(28, 46) + P.t * 1.6,
+      f: rnd(0, 6),
+      prochain: delai === undefined ? rnd(0.5, 1.4) : delai
+    });
+  }
+
+  function lancer() {
+    remiseAZero();
+    P.etat = 'jeu';
+  }
+
+  function perdu() {
+    P.etat = 'perdu';
+    P.choc = 1;
+    if (P.score > P.best) { P.best = P.score; sauverBest(); }
+  }
+
+  function etape(dt) {
+    if (P.etat !== 'jeu') {
+      /* sur l'accueil les pigeons volent quand même : l'écran vit */
+      for (var k = 0; k < pigeons.length; k++) {
+        var q = pigeons[k];
+        q.x += q.dir * q.v * dt; q.f += dt;
+        if (q.x < -30 || q.x > LW + 30) { q.x = q.dir > 0 ? -20 : LW + 20; q.y = rnd(30, 92); }
+      }
+      for (var e = eclats.length - 1; e >= 0; e--) {
+        eclats[e].age += dt;
+        if (eclats[e].age > 7) eclats.splice(e, 1);
+      }
+      if (P.choc > 0) P.choc = Math.max(0, P.choc - dt * 1.6);
+      return;
+    }
+
+    P.t += dt;
+
+    /* déplacement du joueur vers la cible */
+    var d = P.cible - P.x;
+    var sp = 260;
+    if (Math.abs(d) < 1.5) { P.x = P.cible; P.vx = 0; }
+    else {
+      P.x += born(d, -sp * dt, sp * dt);
+      P.vx = d > 0 ? 1 : -1;
+      P.dir = d > 0 ? 1 : -1;
+      P.pas += dt * 12;
+    }
+    P.x = born(P.x, 16, LW - 16);
+    if (P.cible < 16) P.cible = 16;
+    if (P.cible > LW - 16) P.cible = LW - 16;
+
+    var chance = Math.min(0.85, 0.22 + P.t * 0.025);
+
+    /* pigeons qui passent */
+    for (var i = pigeons.length - 1; i >= 0; i--) {
+      var p = pigeons[i];
+      p.x += p.dir * p.v * dt;
+      p.f += dt;
+      p.prochain -= dt;
+      /* il lâche quand il passe au-dessus du joueur (ou presque) */
+      if (P.t > 2 && p.prochain <= 0 && Math.random() < chance && Math.abs(p.x - P.x) < 50) {
+        poops.push({ x: p.x, y: p.y + 4, vy: 20, vx: rnd(-6, 6), r: rnd(2.6, 3.8) });
+        p.prochain = rnd(0.35, 0.9);
+      }
+      if (p.x < -40 || p.x > LW + 40) {
+        pigeons.splice(i, 1);
+        ajouterPigeon(0);
+      }
+    }
+    /* s'il n'en reste pas assez, on en ajoute (montée en difficulté) */
+    var voulus = Math.min(6, 3 + Math.floor(P.t / 12));
+    while (pigeons.length < voulus) ajouterPigeon(0.2);
+
+    /* cacas */
+    for (var j = poops.length - 1; j >= 0; j--) {
+      var o = poops[j];
+      o.vy += 150 * dt;
+      o.y += o.vy * dt;
+      o.x += o.vx * dt;
+
+      /* collision avec le pigeon (boîte un peu serrée) */
+      if (o.x > P.x - 12 && o.x < P.x + 12 && o.y > SOL - 18 && o.y < SOL + 10) {
+        poops.splice(j, 1);
+        perdu();
+        return;
+      }
+      if (o.y > SOL + 2) {
+        eclats.push({ x: o.x, y: SOL + 14, age: 0, taille: o.r });
+        poops.splice(j, 1);
+        P.score += 1;
+        continue;
+      }
+      if (o.y > SOL + 30) { poops.splice(j, 1); }
+    }
+
+    /* éclaboussures qui s'effacent */
+    for (var m = eclats.length - 1; m >= 0; m--) {
+      eclats[m].age += dt;
+      if (eclats[m].age > 7) eclats.splice(m, 1);
+    }
+
+    if (P.choc > 0) P.choc = Math.max(0, P.choc - dt * 1.6);
+  }
+
+  /* ---- rendu -------------------------------------------------------- */
+  function dessiner() {
+    dessinerCiel(0.016);
+    dessinerSol();
+
+    /* cacas tombés (traces) */
+    for (var e = 0; e < eclats.length; e++) {
+      var s = eclats[e];
+      var a = s.age < 5 ? 1 : Math.max(0, 1 - (s.age - 5) / 2);
+      g.globalAlpha = a * 0.9;
+      dessinerCaca(s.x, s.y, s.taille * 1.15);
+      g.globalAlpha = 1;
+    }
+
+    /* pigeons volants */
+    for (var i = 0; i < pigeons.length; i++) dessinerPigeonVolant(pigeons[i]);
+
+    /* cacas en vol */
+    for (var j = 0; j < poops.length; j++) dessinerCaca(poops[j].x, poops[j].y, poops[j].r);
+
+    /* le joueur */
+    if (P.etat !== 'perdu') {
+      var yy = SOL + 8 + Math.sin(P.pas) * 0.8;
+      dessinerPigeon(P.x, yy - Math.abs(P.vx) * 0.4, P.dir, 1.45);
+    }
+
+    /* interface */
+    g.textAlign = 'right';
+    g.fillStyle = '#1d3448';
+    g.font = 'bold 11px -apple-system,Roboto,sans-serif';
+    g.fillText('SCORE ' + P.score, LW - 12, 20);
+    g.fillStyle = 'rgba(29,52,72,0.55)';
+    g.font = '9px -apple-system,Roboto,sans-serif';
+    g.fillText('RECORD ' + P.best, LW - 12, 32);
+
+    g.textAlign = 'left';
+    g.fillStyle = 'rgba(29,52,72,0.35)';
+    g.font = '8px -apple-system,Roboto,sans-serif';
+    g.fillText(mode, 12, 20);
+
+    if (P.etat === 'accueil') ecranAccueil();
+    if (P.etat === 'perdu') ecranPerdu();
+  }
+
+  function ecranAccueil() {
+    g.textAlign = 'center';
+    g.fillStyle = '#1d3448';
+    g.font = 'bold 26px -apple-system,Roboto,sans-serif';
+    g.fillText('ICEBERG', LW / 2, 96);
+    g.fillStyle = 'rgba(29,52,72,0.6)';
+    g.font = '10px -apple-system,Roboto,sans-serif';
+    g.fillText('évite les cacas des pigeons', LW / 2, 114);
+    var pulse = 0.55 + 0.45 * Math.sin(Date.now() / 380);
+    g.fillStyle = 'rgba(29,52,72,' + pulse.toFixed(2) + ')';
+    g.font = 'bold 11px -apple-system,Roboto,sans-serif';
+    g.fillText('TOUCHE POUR LANCER UNE MANCHE', LW / 2, 152);
+  }
+
+  function ecranPerdu() {
+    g.fillStyle = 'rgba(20,38,52,0.42)';
+    g.fillRect(0, 0, LW, LH);
+    g.textAlign = 'center';
+    g.fillStyle = '#ffffff';
+    g.font = 'bold 20px -apple-system,Roboto,sans-serif';
+    g.fillText('TOUCHÉ', LW / 2, 96);
+    g.font = 'bold 13px -apple-system,Roboto,sans-serif';
+    g.fillText('score ' + P.score + '  ·  record ' + P.best, LW / 2, 120);
+    var pulse = 0.55 + 0.45 * Math.sin(Date.now() / 380);
+    g.fillStyle = 'rgba(255,255,255,' + pulse.toFixed(2) + ')';
+    g.font = 'bold 10px -apple-system,Roboto,sans-serif';
+    g.fillText('TOUCHE POUR REJOUER', LW / 2, 150);
+  }
+
+  /* ---- état persistant (via le pont) -------------------------------- */
+  var cle = new URLSearchParams(location.search).get('k') || '';
+  var base = location.pathname.replace(/\/apps\/.*$/, '').replace(/\/$/, '');
+
+  function chargerBest() {
+    if (!cle) return;
+    fetch(base + '/a/' + encodeURIComponent(cle) + '/kv/iceberg')
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { if (d && typeof d.best === 'number') P.best = d.best; })
+      .catch(function () {});
+  }
+  function sauverBest() {
+    if (!cle) return;
+    fetch(base + '/a/' + encodeURIComponent(cle) + '/kv/iceberg', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ best: P.best, ts: Date.now() })
+    }).catch(function () {});
+  }
+
+  /* ---- entrées ------------------------------------------------------ */
+  function allerVers(x) {
+    P.cible = born(x, 16, LW - 16);
+    if (P.etat !== 'jeu') return;
+  }
+  function decaler(dx) { allerVers(P.cible + dx); }
+
+  function touche(e) {
+    e.preventDefault();
+    if (P.etat === 'accueil') { lancer(); return; }
+    if (P.etat === 'perdu') { if (P.choc < 0.25) lancer(); return; }
+    var r = cv.getBoundingClientRect();
+    var x = (e.clientX - r.left) / r.width * LW;
+    allerVers(x);
+  }
+  cv.addEventListener('pointerdown', touche);
+  cv.addEventListener('pointermove', function (e) {
+    if (e.buttons && P.etat === 'jeu') touche(e);
+  });
+  cv.addEventListener('touchstart', function (e) { e.preventDefault(); }, { passive: false });
+
+  window.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowLeft') { decaler(-46); e.preventDefault(); }
+    if (e.key === 'ArrowRight') { decaler(46); e.preventDefault(); }
+    if (e.key === ' ' || e.key === 'Enter') {
+      if (P.etat !== 'jeu') lancer();
+      e.preventDefault();
+    }
+  });
+
+  /* --- voix : reconnaissance locale si le navigateur la propose ------ */
+  function brancherVoix() {
+    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return false;
+    try {
+      var r = new SR();
+      r.lang = 'fr-FR'; r.continuous = true; r.interimResults = false;
+      r.onresult = function (ev) {
+        for (var i = ev.resultIndex; i < ev.results.length; i++) {
+          var t = (ev.results[i][0].transcript || '').toLowerCase();
+          if (t.indexOf('droite') >= 0) decaler(46);
+          else if (t.indexOf('gauche') >= 0) decaler(-46);
+          else if (t.indexOf('gauche droite') >= 0) decaler(-46);
+        }
+      };
+      r.onerror = function () { mode = 'TACTILE'; };
+      r.onend = function () { try { r.start(); } catch (err) {} };
+      r.start();
+      mode = 'VOIX';
+      return true;
+    } catch (err) { return false; }
+  }
+
+  /* --- mains : une main levée éclaircit une moitié de l'image -------- */
+  function brancherMains() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 320 }, audio: false })
+      .then(function (flux) {
+        var v = document.createElement('video');
+        v.srcObject = flux; v.muted = true; v.playsInline = true;
+        v.play().catch(function () {});
+        var t = document.createElement('canvas');
+        t.width = 32; t.height = 24;
+        var tg = t.getContext('2d', { willReadFrequently: true });
+        var moyG = 0, moyD = 0, dernierGeste = 0;
+        setInterval(function () {
+          if (v.readyState < 2) return;
+          tg.drawImage(v, 0, 0, 32, 24);
+          var d = tg.getImageData(0, 0, 32, 24).data;
+          var lg = 0, ld = 0;
+          for (var y = 0; y < 24; y++) {
+            for (var x = 0; x < 32; x++) {
+              var i4 = (y * 32 + x) * 4;
+              var l = d[i4] * 0.3 + d[i4 + 1] * 0.6 + d[i4 + 2] * 0.1;
+              if (x < 16) lg += l; else ld += l;
+            }
+          }
+          lg /= 16 * 24; ld /= 16 * 24;
+          var sg = lg - moyG, sd = ld - moyD;
+          moyG = moyG * 0.7 + lg * 0.3;
+          moyD = moyD * 0.7 + ld * 0.3;
+          var t0 = Date.now();
+          if (t0 - dernierGeste > 450) {
+            if (sg > 16 && sg > sd * 1.4) { decaler(-46); dernierGeste = t0; }
+            else if (sd > 16 && sd > sg * 1.4) { decaler(46); dernierGeste = t0; }
+          }
+        }, 110);
+        if (mode === 'TACTILE') mode = 'MAINS';
+      })
+      .catch(function () { /* pas de permission : on reste en tactile */ });
+  }
+
+  /* ---- boucle ------------------------------------------------------- */
+  function boucle(ts) {
+    if (!dernier) dernier = ts;
+    var dt = Math.min(0.05, (ts - dernier) / 1000);
+    dernier = ts;
+    etape(dt);
+    dessiner();
+    requestAnimationFrame(boucle);
+  }
+
+  chargerBest();
+  if (!brancherVoix()) brancherMains();
+  requestAnimationFrame(boucle);
+
+  /* harnais de test : le moteur est appelable à la main (capture navigateur
+     ne fait pas tourner requestAnimationFrame) */
+  window.ICEBERG = {
+    P: P, etape: etape, lancer: lancer, allerVers: allerVers, dessiner: dessiner,
+    get pigeons() { return pigeons; }, get poops() { return poops; }
+  };
+})();
+</script>
+</body>
+</html>

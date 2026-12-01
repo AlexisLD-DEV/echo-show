@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Le Conseil</title>
+<style>
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html,body { width:960px; height:480px; overflow:hidden; background:#0b0f15;
+    color:#e7eef7; font-family:"Inter","Segoe UI",system-ui,sans-serif;
+    -webkit-user-select:none; user-select:none; }
+
+  header { height:42px; display:flex; align-items:center; gap:10px; padding:0 16px;
+    border-bottom:1px solid #1b2532; }
+  header h1 { font-size:18px; font-weight:800; letter-spacing:.3px; }
+  header .compte { margin-left:auto; font-size:13px; color:#8fa3b8; font-weight:600; }
+
+  #grille { position:absolute; top:42px; left:0; right:0; bottom:54px;
+    display:grid; gap:8px; padding:8px; }
+  #grille.vue1 { grid-template-columns:1fr; }
+  #grille.vue2 { grid-template-columns:1fr 1fr; }
+  #grille.vue3 { grid-template-columns:repeat(3,1fr); }
+  #grille.vue4 { grid-template-columns:1fr 1fr; }
+  #grille.vue5, #grille.vue6 { grid-template-columns:repeat(3,1fr); grid-template-rows:1fr 1fr; }
+
+  .seance { position:relative; border-radius:12px; overflow:hidden; padding:8px 11px 7px;
+    border:1px solid #223044; background:linear-gradient(160deg,#141c27,#0f151e);
+    display:flex; flex-direction:column; min-height:0; }
+  .seance.vivante { border-color:#2f6f8f; box-shadow:inset 0 0 22px rgba(74,158,255,.13); }
+
+  .haut { display:flex; align-items:flex-start; gap:6px; flex:none; }
+  .sujet { font-weight:700; color:#eaf2fb; overflow:hidden; flex:1;
+    display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
+  .etape { flex:none; font-weight:800; letter-spacing:.4px; color:#9db4cc;
+    background:#1a2431; border:1px solid #26364a; border-radius:5px; padding:2px 6px;
+    max-width:110px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+
+  .scene { position:relative; flex:1; min-height:0; margin:2px 0 6px; }
+  .table { position:absolute; left:50%; top:50%; width:46%; height:30%;
+    transform:translate(-50%,-50%); border-radius:50%;
+    background:radial-gradient(ellipse at 50% 26%, #22303f, #151f2a 72%);
+    border:1px solid #2b3b4d;
+    box-shadow:0 2px 10px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.05); }
+
+  .agent { position:absolute; transform:translate(-50%,-50%);
+    display:flex; flex-direction:column; align-items:center; }
+  .agent .avatar { width:100%; height:auto; }
+  .agent .nom { font-weight:700; color:#a8bccf; white-space:nowrap;
+    text-shadow:0 1px 2px #0b0f15; margin-top:-14px; }
+  .agent.travail { color:#5ef29a; }
+  .agent.fini { color:#ff6b76; }
+  .agent.attend_agent { color:#ffab3d; }
+  .agent.pret { color:#ffe066; }
+
+  .vue1 .agent, .vue2 .agent { width:128px; }
+  .vue1 .nom, .vue2 .nom { font-size:12px; margin-top:-18px; }
+  .vue2 .sujet { font-size:15px; }
+  .vue2 .etape { font-size:10.5px; }
+  .vue3 .agent, .vue4 .agent { width:82px; }
+  .vue3 .nom, .vue4 .nom { font-size:10px; }
+  .vue3 .sujet, .vue4 .sujet { font-size:13.5px; }
+  .vue3 .etape, .vue4 .etape { font-size:9.5px; }
+  .vue5 .agent, .vue6 .agent { width:46px; }
+  .vue5 .nom, .vue6 .nom { font-size:8px; margin-top:-10px; }
+  .vue5 .sujet, .vue6 .sujet { font-size:12px; }
+  .vue5 .etape, .vue6 .etape { font-size:9px; max-width:78px; }
+
+  .pied { display:flex; align-items:center; gap:6px; font-size:10.5px; font-weight:700;
+    color:#94a9bd; letter-spacing:.3px; flex:none; }
+  .pied .point { width:7px; height:7px; border-radius:50%; flex:none; background:#4a9eff; }
+  .pied.termine .point { background:#3ddc84; }
+  .pied.arrete .point { background:#ff9f1c; }
+  .pied .age { margin-left:auto; font-weight:600; color:#63788e; }
+  .tension { width:34px; height:3px; border-radius:2px; background:#22303f; overflow:hidden; flex:none; }
+  .tension i { display:block; height:100%; background:#ff7a45; }
+
+  #barre { position:absolute; left:0; right:46px; bottom:0; height:52px; display:flex;
+    align-items:center; gap:8px; padding:0 12px; border-top:1px solid #1b2532; background:#0d131b; }
+  .action { height:38px; padding:0 18px; border:1px solid #2a3543; border-radius:9px;
+    background:#141c27; color:#dbe6f2; font-size:13px; font-weight:700; letter-spacing:.4px; }
+  .action:active { background:#1c2838; }
+
+  #nb { margin-left:auto; display:flex; align-items:center; height:42px;
+        border:1px solid #2a3543; border-radius:10px; background:#111720; overflow:hidden; }
+  #nb button { width:42px; height:42px; border:0; background:transparent; color:#ccd6e2;
+               font-size:20px; font-weight:700; line-height:1; }
+  #nb button:active { background:#1b2532; }
+  #nb button[disabled] { color:#3c4a5a; }
+  #valeur { min-width:64px; text-align:center; font-size:16px; font-weight:700;
+            color:#e8f4ff; font-variant-numeric:tabular-nums; }
+
+  .vide { grid-column:1/-1; display:flex; flex-direction:column; gap:6px;
+    align-items:center; justify-content:center; color:#5d7086; font-size:15px; }
+  .vide small { font-size:12px; color:#43566a; }
+
+  .avatar { display:block; flex:none; overflow:visible; }
+  .face { stroke:#08090c; stroke-width:1.15; stroke-linejoin:round; }
+  .tranches { fill:none; stroke:#f2fbff; stroke-width:1; stroke-linejoin:round; opacity:.82; }
+  .flotte { transform-origin:100px 98px; animation:levitation 4.2s ease-in-out infinite; }
+  .ombre { transform-origin:100px 176px; animation:ombre 4.2s ease-in-out infinite; }
+  .yeux { transform-origin:72px 90px; animation:clignement 4.2s ease-in-out infinite; }
+  .bouche { transform-origin:72px 114px; }
+  /* chaque etat a sa propre vie : on doit le reconnaitre sans lire le libelle */
+  .travail .yeux { animation:balayage 2.2s ease-in-out infinite; }
+  .travail .bouche { animation:parle 1.15s ease-in-out infinite; }
+  .pret .yeux { animation:derive 6.5s ease-in-out infinite; }
+  .fini .yeux { animation:joie 2.6s ease-in-out infinite; }
+  .fini .bouche { animation:sourire 2.6s ease-in-out infinite; }
+  .attend_agent .yeux { animation:cherche 2.9s ease-in-out infinite; }
+  .inactif .yeux { animation:sommeil 5.5s ease-in-out infinite; }
+  @keyframes balayage {
+    0%,100% { transform:translateX(-2.6px); }
+    50%     { transform:translateX(2.6px); }
+  }
+  @keyframes derive {
+    0%,100% { transform:translate(0,0) scaleY(1); }
+    22%     { transform:translate(2px,-.6px) scaleY(1); }
+    26%     { transform:translate(2px,-.6px) scaleY(.08); }
+    30%     { transform:translate(2px,-.6px) scaleY(1); }
+    68%     { transform:translate(-1.6px,.5px) scaleY(1); }
+  }
+  @keyframes joie {
+    0%,100% { transform:translateY(0) scaleY(1); }
+    8%      { transform:translateY(0) scaleY(.1); }
+    16%     { transform:translateY(-1.2px) scaleY(1); }
+    24%     { transform:translateY(0) scaleY(.1); }
+    32%     { transform:translateY(0) scaleY(1); }
+  }
+  @keyframes sourire {
+    0%,100% { transform:scaleX(1) translateY(0); }
+    20%     { transform:scaleX(1.3) translateY(-1px); }
+    60%     { transform:scaleX(1.06); }
+  }
+  @keyframes cherche {
+    0%,100% { transform:translateX(0); }
+    25%     { transform:translateX(3.2px); }
+    55%     { transform:translateX(-2.2px); }
+  }
+  @keyframes parle {
+    0%,100% { transform:scaleY(1); }
+    50%     { transform:scaleY(1.9); }
+  }
+  @keyframes sommeil {
+    0%,100% { transform:scaleY(.34); opacity:.75; }
+    50%     { transform:scaleY(.2); opacity:.55; }
+  }
+  @keyframes levitation {
+    0%,100% { transform:translateY(3.5px) rotate(-.75deg); }
+    50% { transform:translateY(-3.5px) rotate(.75deg); }
+  }
+  @keyframes ombre {
+    0%,100% { transform:scaleX(1.04); opacity:.65; }
+    50% { transform:scaleX(.88); opacity:.4; }
+  }
+  @keyframes clignement {
+    0%,90%,100% { transform:scaleY(1); }
+    94%,96% { transform:scaleY(.08); }
+  }
+  @keyframes scintillement {
+    0%,100% { opacity:1; }
+    50% { opacity:.78; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Le Conseil</h1>
+  <div class="compte" id="compte">—</div>
+</header>
+<main id="grille" class="vue2"></main>
+<nav id="barre">
+  <button class="action" id="retour" type="button">AGENTS</button>
+  <div id="nb">
+    <button id="moins" type="button" aria-label="Moins de séances">−</button>
+    <span id="valeur">2</span>
+    <button id="plus" type="button" aria-label="Plus de séances">+</button>
+  </div>
+</nav>
+<script>
+(function () {
+  var CLE = new URLSearchParams(location.search).get("k") || "";
+  var BASE = location.pathname.replace(/\/apps\/.*$/, "").replace(/\/$/, "");
+
+  // --- silhouettes : meme cube anime que la page Agents ---------------------
+  var numero = 0;
+  function points(liste, r) {
+    var o = "";
+    for (var i = 0; i < liste.length; i++) {
+      o += '<circle cx="' + liste[i][0] + '" cy="' + liste[i][1] + '" r="' +
+           (liste[i][2] || r) + '"/>';
+    }
+    return o;
+  }
+  function damier(cx, cy, n, pas, r) {
+    var o = "", l, c, demi = (n - 1) / 2;
+    for (l = 0; l < n; l++) {
+      for (c = 0; c < n; c++) {
+        o += '<circle cx="' + (cx + (c - demi) * pas).toFixed(1) + '" cy="' +
+             (cy + (l - demi) * pas).toFixed(1) + '" r="' + r + '"/>';
+      }
+    }
+    return o;
+  }
+  function rangee(x1, y1, x2, y2, n, r) {
+    var o = "", i, t;
+    for (i = 0; i < n; i++) {
+      t = n === 1 ? 0 : i / (n - 1);
+      o += '<circle cx="' + (x1 + (x2 - x1) * t).toFixed(1) + '" cy="' +
+           (y1 + (y2 - y1) * t).toFixed(1) + '" r="' + r + '"/>';
+    }
+    return o;
+  }
+  function arc(cx, cy, largeur, hauteur, n, r, versLeBas) {
+    var o = "", i, t, x, y;
+    for (i = 0; i < n; i++) {
+      t = n === 1 ? 0.5 : i / (n - 1);
+      x = cx - largeur / 2 + largeur * t;
+      y = cy + (versLeBas ? 1 : -1) * hauteur * Math.sin(Math.PI * t);
+      o += '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + r + '"/>';
+    }
+    return o;
+  }
+
+  function trait(x1, y1, x2, y2, ep) {
+    return '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 +
+           '" stroke="currentColor" stroke-width="' + ep + '" stroke-linecap="round"/>';
+  }
+  function courbe(cx, cy, larg, haut, ep, versLeBas) {
+    var x1 = cx - larg / 2, x2 = cx + larg / 2;
+    var yc = cy + (versLeBas ? haut : -haut);
+    return '<path d="M' + x1 + ' ' + cy + ' Q' + cx + ' ' + yc + ' ' + x2 + ' ' + cy +
+           '" fill="none" stroke="currentColor" stroke-width="' + ep +
+           '" stroke-linecap="round"/>';
+  }
+
+  // Les yeux restent des points (style LED) ; sourcils et bouche sont des traits pleins,
+  // sinon une expression se perd dans une grille de pastilles.
+  function visage(etat) {
+    var y = "", b = "";
+    // Enveloppe des yeux : x = 40..110, marge comprise pour les animations.
+    // Les rayons, les traits et le cisaillement de la face comptent aussi.
+    if (etat === "travail") {
+      // concentre : sourcils fronces vers le centre, yeux mi-clos, bouche serree
+      y = trait(43, 88, 65, 91, 4.5) + trait(85, 91, 107, 88, 4.5) +
+          rangee(45, 111, 63, 111, 3, 5) + rangee(87, 111, 105, 111, 3, 5);
+      b = trait(65, 124, 85, 124, 4);
+    } else if (etat === "fini") {
+      // rayonnant : yeux en accents, immense sourire
+      y = arc(54, 105, 20, 10, 5, 4, false) + arc(96, 105, 20, 10, 5, 4, false);
+      b = courbe(75, 122, 34, 18, 5, true);
+    } else if (etat === "attend_agent") {
+      // il guette : oeil unique a gauche, grosse matrice a droite, sourcil haut leve
+      y = points([[54, 114.5]], 6) + damier(96, 114.5, 3, 8, 5) +
+          trait(84, 86.5, 108, 85.5, 4.5);
+      b = trait(59, 136, 71, 136, 3.5) + trait(79, 136, 79, 136, 4) +
+          trait(86, 136, 86, 136, 4) + trait(93, 136, 93, 136, 4);
+    } else if (etat === "inactif") {
+      // endormi : paupieres tirees, bouche atone
+      y = rangee(44, 103, 64, 103, 5, 4) + rangee(86, 103, 106, 103, 5, 4);
+      b = trait(64.5, 125, 85.5, 125, 3);
+    } else if (etat === "erreur") {
+      // gene : croix franches, bouche tombante
+      y = rangee(44, 88, 64, 108, 5, 4) + rangee(64, 88, 44, 108, 5, 4) +
+          rangee(86, 88, 106, 108, 5, 4) + rangee(106, 88, 86, 108, 5, 4);
+      b = courbe(75, 132, 30, 14, 4.5, false);
+    } else {
+      // calme, disponible : deux gros yeux ronds, bouche neutre
+      y = damier(54, 100, 2, 16, 6) + damier(96, 100, 2, 16, 6);
+      b = trait(63, 125, 87, 125, 4);
+    }
+    return { yeux: y, bouche: b };
+  }
+
+  function avatar(etat) {
+    var p = "verre-" + (++numero) + "-", v = visage(etat), yeux = v.yeux, bouche = v.bouche;
+    return '<svg class="avatar" viewBox="0 0 200 200" aria-hidden="true" focusable="false">' +
+      '<defs>' +
+        '<linearGradient id="' + p + 'avant" x1="0" y1="0" x2="1" y2="1">' +
+          '<stop stop-color="#f7fdff" stop-opacity=".38"/>' +
+          '<stop offset=".55" stop-color="#b9dcf4" stop-opacity=".16"/>' +
+          '<stop offset="1" stop-color="#e4f5ff" stop-opacity=".28"/></linearGradient>' +
+        '<linearGradient id="' + p + 'cote" x1="0" y1="0" x2="1" y2=".4">' +
+          '<stop stop-color="#c6e7ff" stop-opacity=".30"/>' +
+          '<stop offset="1" stop-color="#e8f7ff" stop-opacity=".15"/></linearGradient>' +
+        '<linearGradient id="' + p + 'dessus" x1="0" y1="0" x2="1" y2="1">' +
+          '<stop stop-color="#e2f4ff" stop-opacity=".22"/>' +
+          '<stop offset=".44" stop-color="#ffffff" stop-opacity=".40"/>' +
+          '<stop offset="1" stop-color="#c1dff5" stop-opacity=".22"/></linearGradient>' +
+        '<radialGradient id="' + p + 'reflet" cx=".12" cy=".12" r=".9">' +
+          '<stop stop-color="#ffffff" stop-opacity=".34"/>' +
+          '<stop offset=".65" stop-color="#e1f4ff" stop-opacity=".05"/>' +
+          '<stop offset="1" stop-color="#e1f4ff" stop-opacity="0"/></radialGradient>' +
+        '<radialGradient id="' + p + 'halo">' +
+          '<stop stop-color="#c6e7ff" stop-opacity=".14"/>' +
+          '<stop offset="1" stop-color="#c6e7ff" stop-opacity="0"/></radialGradient>' +
+        '<filter id="' + p + 'flou" x="-50%" y="-150%" width="200%" height="400%">' +
+          '<feGaussianBlur stdDeviation="5"/></filter>' +
+      '</defs>' +
+      '<ellipse cx="100" cy="94" rx="96" ry="87" fill="url(#' + p + 'halo)"/>' +
+      '<g class="ombre"><ellipse cx="100" cy="176" rx="61" ry="9" fill="#000000" ' +
+        'filter="url(#' + p + 'flou)"/></g>' +
+      '<g class="flotte">' +
+        '<path class="face" d="M28 51L77 27L172 42L122 66Z" fill="url(#' + p + 'dessus)"/>' +
+        '<path class="face" d="M122 66L172 42L172 133L122 159Z" fill="url(#' + p + 'cote)"/>' +
+        '<path class="face" d="M28 51L122 66L122 159L28 143Z" fill="url(#' + p + 'avant)"/>' +
+        '<path d="M30 53L120 68L120 157L30 141Z" fill="url(#' + p + 'reflet)"/>' +
+        '<path class="tranches" d="M30 54L120 68L120 156M31 141L118 156' +
+          'M32 50L77 29L167 43M125 68L170 46L170 131M125 155L168 133"/>' +
+        '<path d="M32 56L32 108M35 55L86 63" fill="none" stroke="#ffffff" ' +
+          'stroke-width="1.4" stroke-linecap="round" opacity=".6"/>' +
+        '<g transform="matrix(1 .16 0 1 0 -10)"><g class="points" fill="currentColor">' +
+          '<g class="yeux">' + yeux + '</g><g class="bouche">' + bouche + '</g></g></g>' +
+      '</g></svg>';
+  }
+
+  // --- etat de la page ------------------------------------------------------
+  var nb = 2;              // nombre de seances affichees, reglable en bas
+  var NB_MIN = 1, NB_MAX = 6;
+  var deja = null;
+  var donnees = [];
+
+  function age(t) {
+    if (t < 60) { return "à l'instant"; }
+    if (t < 3600) { return Math.floor(t / 60) + " min"; }
+    return Math.floor(t / 3600) + " h";
+  }
+
+  function classe(st) {
+    var v = (st || "").toLowerCase();
+    if (v.indexOf("termin") === 0) { return "termine"; }
+    if (v.indexOf("arrêt") === 0 || v.indexOf("arret") === 0) { return "arrete"; }
+    return "vivante";
+  }
+
+  // l'etape n'est pas toujours envoyee : le Conseil la met en tete du sujet
+  function etapeDe(s) {
+    if (s.etape) { return s.etape; }
+    var t = s.sujet || "", i = t.indexOf(" : ");
+    return (i > 0 && i <= 22) ? t.slice(0, i) : "";
+  }
+
+  // chaque participant est un agent anime, pose en cercle autour de la table
+  function scene(sieges, etat) {
+    var n = sieges.length || 1;
+    var rx = n <= 2 ? 26 : (n <= 4 ? 30 : 35);
+    var ry = n <= 2 ? 24 : (n <= 4 ? 28 : 27);
+    var h = '<div class="table"></div>';
+    for (var i = 0; i < n; i++) {
+      var a = (-Math.PI / 2) + (i * 2 * Math.PI / n);
+      var x = 50 + Math.cos(a) * rx, y = 52 + Math.sin(a) * ry;
+      var s = sieges[i] || {};
+      h += '<div class="agent ' + etat + '" style="left:' + x.toFixed(1) + '%;top:' +
+           y.toFixed(1) + '%">' + avatar(etat) +
+           '<span class="nom">' + (s.nom || "") + '</span></div>';
+    }
+    return h;
+  }
+
+  function carte(s) {
+    var cl = classe(s.statut);
+    var etat = cl === "termine" ? "fini" : (cl === "arrete" ? "pret" : "travail");
+    var el = document.createElement("article");
+    el.className = "seance" + (cl === "vivante" ? " vivante" : "");
+    var t = Math.max(0, Math.min(100, s.tension || 0));
+    var et = etapeDe(s);
+    el.innerHTML =
+      '<div class="haut"><div class="sujet">' + (s.sujet || "Sans titre") + '</div>' +
+      (et ? '<div class="etape">' + et + '</div>' : '') + '</div>' +
+      '<div class="scene">' + scene(s.sieges || [], etat) + '</div>' +
+      '<div class="pied ' + cl + '"><span class="point"></span>' +
+        '<span>' + (s.statut || "en cours") + '</span>' +
+        '<span class="tension"><i style="width:' + t + '%"></i></span>' +
+        '<span class="age">' + age(s.age) + '</span></div>';
+    return el;
+  }
+
+  function uniques(liste) {
+    var vus = {}, out = [];
+    for (var i = 0; i < liste.length; i++) {
+      var k = (liste[i].sujet || "") + "|" + (liste[i].sieges || []).length;
+      if (vus[k]) { continue; }
+      vus[k] = 1;
+      out.push(liste[i]);
+    }
+    return out;
+  }
+
+  function rendu() {
+    var g = document.getElementById("grille");
+    var liste = uniques(donnees).slice(0, nb);
+    g.className = "vue" + Math.max(1, liste.length);
+    g.innerHTML = "";
+    if (!liste.length) {
+      g.innerHTML = '<div class="vide">Aucune séance du Conseil.<small>' +
+        'Le VPS Pro doit pousser ses séances vers cet écran.</small></div>';
+      document.getElementById("compte").textContent = "0 séance";
+      return;
+    }
+    for (var i = 0; i < liste.length; i++) { g.appendChild(carte(liste[i])); }
+    var tout = uniques(donnees);
+    var vives = tout.filter(function (s) { return classe(s.statut) === "vivante"; }).length;
+    document.getElementById("compte").textContent =
+      tout.length + " séance" + (tout.length > 1 ? "s" : "") +
+      (vives ? " · " + vives + " en cours" : "");
+  }
+
+  function majNb() {
+    document.getElementById("valeur").textContent = nb;
+    document.getElementById("moins").disabled = nb <= NB_MIN;
+    document.getElementById("plus").disabled = nb >= NB_MAX;
+    rendu();
+  }
+
+  function charge() {
+    fetch(BASE + "/conseil.json?k=" + encodeURIComponent(CLE), { cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        var sig = JSON.stringify(d);
+        if (sig === deja) { return; }
+        deja = sig;
+        donnees = (d && d.seances) || [];
+        rendu();
+      }).catch(function () {});
+  }
+
+  document.getElementById("moins").addEventListener("click", function () {
+    if (nb > NB_MIN) { nb -= 1; majNb(); }
+  });
+  document.getElementById("plus").addEventListener("click", function () {
+    if (nb < NB_MAX) { nb += 1; majNb(); }
+  });
+  document.getElementById("retour").addEventListener("click", function () {
+    location.href = BASE + "/apps/agents/index.html?k=" + encodeURIComponent(CLE);
+  });
+
+  majNb();
+  charge();
+  setInterval(charge, 4000);
+}());
+</script>
+</body>
+</html>

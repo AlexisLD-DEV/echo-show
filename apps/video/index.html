@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Vidéo</title>
+<style>
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#000; touch-action:none; }
+  iframe,video { position:fixed; inset:0; width:100vw; height:100vh; border:0; background:#000;
+                 display:none; }
+  .on { display:block; }
+  #aide { position:fixed; inset:0; display:flex; align-items:center; justify-content:center;
+          text-align:center; padding:0 60px; color:#8b9ab5;
+          font:400 14px/1.7 "Roboto",system-ui,sans-serif; }
+  #aide[hidden] { display:none; }
+  #src { position:fixed; left:16px; top:10px; color:#3f4b5c; transition:opacity .7s;
+         font:400 10.5px/1 "Roboto",system-ui,sans-serif; letter-spacing:1.4px; }
+</style>
+</head>
+<body>
+<iframe id="cadre" allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
+        allowfullscreen></iframe>
+<video id="direct" playsinline controls></video>
+<div id="aide" hidden>rien à lire — envoie un lien depuis Telegram</div>
+<div id="src"></div>
+
+<script>
+(function () {
+  "use strict";
+  var CLE  = new URLSearchParams(location.search).get("k") || "";
+  var BASE = location.pathname.replace(/\/apps\/.*$/, "").replace(/\/$/, "");
+  var A = BASE + "/a/" + encodeURIComponent(CLE);
+
+  var cadre = document.getElementById("cadre");
+  var direct = document.getElementById("direct");
+  var aide = document.getElementById("aide");
+  var src = document.getElementById("src");
+  var tsVu = 0, hote = location.hostname, sonActif = false;
+
+  function texte(t) { aide.hidden = !t; if (t) { aide.textContent = t; } }
+
+  // Chromium n'autorise pas une vidéo avec son à démarrer seule : on lance MUET, puis le
+  // premier tap sur l'écran remet le son (commandes postMessage de l'API YouTube).
+  function commandeYt(fonction) {
+    try {
+      cadre.contentWindow.postMessage(JSON.stringify({ event: "command", func: fonction, args: [] }),
+                                      "*");
+    } catch (e) { /* iframe pas encore prete */ }
+  }
+  function effaceLabel(delai) {
+    src.style.opacity = "1";
+    clearTimeout(src._t);
+    src._t = setTimeout(function () { src.style.opacity = "0"; }, delai || 3000);
+  }
+  function donnerLeSon() {
+    if (sonActif) { return; }
+    sonActif = true;
+    commandeYt("unMute");
+    commandeYt("setVolume");
+    commandeYt("playVideo");
+  }
+  document.addEventListener("click", function () {
+    donnerLeSon();
+    src.style.opacity = "1";
+    clearTimeout(src._t);
+    src._t = setTimeout(function () { src.style.opacity = "0"; }, 2500);
+  });
+
+  function youtubeId(u) {
+    var m = u.match(/(?:youtu\.be\/|v=|embed\/|shorts\/|live\/)([A-Za-z0-9_-]{11})/);
+    return m ? m[1] : "";
+  }
+
+  function jouer(u) {
+    cadre.className = ""; direct.className = "";
+    cadre.removeAttribute("src"); direct.removeAttribute("src");
+    sonActif = false;
+    var id = youtubeId(u);
+    if (id) {
+      src.textContent = "YOUTUBE";
+      // mute=1 : seule façon de demarrer sans tap ; le tap suivant remet le son
+      cadre.src = "https://www.youtube-nocookie.com/embed/" + id +
+                  "?autoplay=1&mute=1&enablejsapi=1&playsinline=1&rel=0&modestbranding=1&controls=1";
+      cadre.className = "on"; texte("");
+      // le libelle s'efface : sur une video plein ecran il ne doit rester que l'image
+      effaceLabel(3000);
+      return;
+    }
+    if (/twitch\.tv/i.test(u)) {
+      var ch = (u.match(/twitch\.tv\/([A-Za-z0-9_]{3,25})/) || [])[1] || "";
+      src.textContent = "TWITCH";
+      if (ch) {
+        cadre.src = "https://player.twitch.tv/?channel=" + encodeURIComponent(ch) +
+                    "&parent=" + encodeURIComponent(hote) + "&autoplay=true&muted=false";
+        cadre.className = "on"; texte("");
+        effaceLabel(3000);
+      } else { texte("lien Twitch incompris"); }
+      return;
+    }
+    src.textContent = "VIDÉO";
+    direct.src = u; direct.className = "on"; texte("");
+    effaceLabel(3000);
+    direct.play().catch(function () {
+      // Chromium n'autorise la lecture automatique que sans son : on demarre muet,
+      // Alexis remonte le son avec les boutons de l'Echo ou le bouton volume de l'app.
+      direct.muted = true;
+      direct.play().catch(function () {});
+    });
+  }
+
+  function lire() {
+    fetch(A + "/kv/video", { cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (o) {
+        if (!o || !o.url) { texte("rien à lire — envoie un lien depuis Telegram"); return; }
+        if (o.ts && o.ts !== tsVu) { tsVu = o.ts; jouer(o.url); }
+      })
+      .catch(function () {});
+  }
+  lire(); setInterval(lire, 3000);
+}());
+</script>
+</body>
+</html>

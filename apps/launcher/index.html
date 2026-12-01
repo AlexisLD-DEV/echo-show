@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=960, initial-scale=1">
+<title>Hermes OS</title>
+<style>
+  :root { --fond:#080b10; --carte:#141a24; --bord:#243040; --txt:#e8eef7; --accent:#2f81f7; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; background:var(--fond); color:var(--txt);
+              font-family:"Roboto","Segoe UI",sans-serif; overflow:hidden; user-select:none; }
+  header { display:flex; align-items:center; justify-content:space-between; padding:10px 20px 4px; }
+  header h1 { font-size:16px; font-weight:700; margin:0; letter-spacing:2.5px; }
+  header .droite { display:flex; align-items:center; gap:14px;
+                   font-size:12.5px; color:#8b949e; font-variant-numeric:tabular-nums; }
+  #pcinfo { color:#7fb2ff; }
+  #pages { height:calc(100vh - 46px); overflow-y:auto; -webkit-overflow-scrolling:touch;
+           padding:2px 18px 18px; }
+  #pages::-webkit-scrollbar { width:0; }
+  section { margin-bottom:12px; }
+  section > h2 { margin:0 0 6px 2px; font-size:10.5px; font-weight:700; letter-spacing:1.6px;
+                 color:#61708a; text-transform:uppercase; }
+  .rang { display:flex; flex-wrap:wrap; justify-content:center; gap:11px; }
+  .app { background:var(--carte); border:1px solid var(--bord); border-radius:15px;
+         width:172px; height:96px; display:flex; flex-direction:column; align-items:center;
+         justify-content:center; gap:3px; cursor:pointer; position:relative; padding:4px;
+         transition:transform .08s, border-color .15s; }
+  .app:active { transform:scale(.94); border-color:var(--accent); }
+  .app .ico { font-size:27px; line-height:1; }
+  .app .nom { font-size:11.5px; color:#cfd8e3; text-align:center; line-height:1.1; }
+  .app.cle { border-color:#2f4f86; background:linear-gradient(180deg,#16233a,#131a26); }
+  .app.cle .nom { color:#dce9ff; font-weight:600; }
+  /* une tuile de dossier : meme format, mais on voit qu'elle en contient plusieurs */
+  .app.dossier { border-color:#31445e; background:linear-gradient(180deg,#1a2331,#121821); }
+  .app.dossier .nom { color:#dbe6f5; }
+  .app .pastille { position:absolute; top:5px; right:6px; min-width:17px; height:17px;
+                   border-radius:9px; background:#2f81f7; color:#fff; font-size:9.5px;
+                   display:flex; align-items:center; justify-content:center; padding:0 4px; }
+  .vide { color:#5d6b7d; font-size:12px; padding:16px 2px; }
+  #vue { position:fixed; inset:0; background:#000; display:none; z-index:30; }
+  #vue iframe { width:100%; height:100%; border:0; }
+  #vue.on { display:block; }
+  #retour { position:fixed; right:10px; bottom:10px; z-index:40; width:50px; height:50px;
+            border-radius:12px; background:#000b; border:1px solid #ffffff26; color:#fff;
+            font-size:20px; display:none; align-items:center; justify-content:center; }
+  #retour.on { display:flex; }
+  /* alerte de tache terminee : plein ecran, au-dessus de tout, se deroule en file */
+  #alerte { position:fixed; inset:0; z-index:70; display:none; align-items:center;
+            justify-content:center; background:#05070b; }
+  #alerte.on { display:flex; }
+  #alerte .halo { position:absolute; inset:-20%; pointer-events:none;
+                  background:radial-gradient(circle at 50% 42%, rgba(47,129,247,.30),
+                                             rgba(47,129,247,0) 62%);
+                  animation:pulse 2.4s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { opacity:.5 } 50% { opacity:1 } }
+  #alerte .boite { position:relative; text-align:center; padding:0 46px; max-width:880px; }
+  #alerte .ic { font-size:78px; line-height:1; margin-bottom:18px; }
+  #alerte .ti { font-size:31px; font-weight:800; letter-spacing:.3px; color:#f2f6fb;
+                line-height:1.15; margin-bottom:14px; }
+  #alerte .co { font-size:15.5px; color:#a9b7c9; line-height:1.45; }
+  #alerte .pied { margin-top:26px; font-size:11.5px; color:#5f6d80; letter-spacing:1.2px;
+                  display:flex; gap:16px; justify-content:center; }
+  #alerte .pied .att { color:#7fb2ff; }
+  /* vue d'un dossier : par-dessus la grille, se ferme en haut a droite (le ⌂ reste en bas) */
+  #dossier { position:fixed; inset:0; background:#080b10; z-index:20; display:none;
+             flex-direction:column; }
+  #dossier.on { display:flex; }
+  #dossier header { padding:8px 20px 2px; }
+  #dossier .titre { font-size:15px; font-weight:700; letter-spacing:2px; }
+  #dossier .compte { font-size:12px; color:#8b949e; }
+  #dossier .fermer { position:absolute; top:0; right:6px; font-size:26px; color:#cfd8e3;
+                     padding:14px 20px; z-index:2; }
+  #dossier header { padding-right:70px; }
+  #dossier .contenu { flex:1; display:flex; align-items:center; padding:6px 20px; overflow-y:auto; }
+  #dossier .rang { width:100%; }
+  #dossier .rang { gap:12px; }
+  #dossier .app { width:150px; height:104px; }
+  #dossier .app .ico { font-size:32px; }
+  #dossier .app .nom { font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>HERMES</h1>
+  <div class="droite"><span id="pcinfo"></span><span id="horloge"></span></div>
+</header>
+<div id="pages"></div>
+<div id="vue"><iframe id="cadre" title="app"></iframe></div>
+<div id="retour" onclick="fermer()">⌂</div>
+
+<div id="alerte">
+  <div class="halo"></div>
+  <div class="boite">
+    <div class="ic" id="a-ic">✅</div>
+    <div class="ti" id="a-ti"></div>
+    <div class="co" id="a-co"></div>
+    <div class="pied"><span id="a-num"></span><span>toucher pour passer</span></div>
+  </div>
+</div>
+
+<div id="dossier">
+  <div class="fermer" id="d-fermer">✕</div>
+  <header><div class="titre" id="d-titre">Dossier</div><div class="compte" id="d-compte"></div></header>
+  <div class="contenu"><div class="rang" id="d-grille"></div></div>
+</div>
+
+<script>
+const CLE = new URLSearchParams(location.search).get("k") || "";
+// La base publique (ex. /echo-0905...) : tout ce qui est avant /apps/
+const BASE = location.pathname.replace(/\/apps\/.*$/, "").replace(/\/$/, "");
+const pages = document.getElementById("pages");
+const vue = document.getElementById("vue");
+const cadre = document.getElementById("cadre");
+const retour = document.getElementById("retour");
+const dossier = document.getElementById("dossier");
+const dTitre = document.getElementById("d-titre");
+const dCompte = document.getElementById("d-compte");
+const dGrille = document.getElementById("d-grille");
+const dFermer = document.getElementById("d-fermer");
+
+const SECTIONS = [
+  { cat: "pc",      titre: "Piloter l'ordinateur" },
+  { cat: "jour",    titre: "Au quotidien" },
+  { cat: "plaisir", titre: "Pour le plaisir" }
+];
+// icone de chaque dossier ; un dossier inconnu prend le classeur
+const ICO_DOSSIER = { "Jeux": "🎮", "Mondes": "🌍", "Système": "⚙️", "Déco": "🖼️",
+                      "Média": "🎬" };
+
+function horloge() {
+  const d = new Date();
+  const j = d.toLocaleDateString("fr-FR", { weekday:"short", day:"numeric", month:"short" });
+  document.getElementById("horloge").textContent = d.toTimeString().slice(0,5) + " · " + j;
+}
+horloge(); setInterval(horloge, 20000);
+
+// Etat du PC dans l'en-tete : c'est ce qui rend la section « ordinateur » evidente.
+async function etatPc() {
+  try {
+    const r = await fetch(`${BASE}/a/${encodeURIComponent(CLE)}/kv/pc`, { cache:"no-store" });
+    if (!r.ok) return;
+    const p = await r.json();
+    if (!p || !p.nom) return;
+    const ram = p.ram_used_mb ? (p.ram_used_mb / 1024).toFixed(1).replace(".", ",") + " Go" : "";
+    document.getElementById("pcinfo").textContent =
+      `${p.nom} · ${Math.round(p.cpu_pct || 0)} %` + (ram ? " · " + ram : "");
+  } catch (e) { /* PC eteint : rien */ }
+}
+etatPc(); setInterval(etatPc, 15000);
+
+function tuile(a, cle, grand) {
+  const d = document.createElement("div");
+  d.className = "app" + (cle ? " cle" : "");
+  d.innerHTML = `<div class="ico">${a.ico || "▫️"}</div><div class="nom">${a.nom}</div>`;
+  if (a.desc) d.title = a.desc;
+  d.addEventListener("click", () => ouvrir(a));
+  return d;
+}
+
+function tuileDossier(nom, lot) {
+  const d = document.createElement("div");
+  d.className = "app dossier";
+  d.innerHTML = `<div class="pastille">${lot.length}</div>` +
+                `<div class="ico">${ICO_DOSSIER[nom] || "📁"}</div><div class="nom">${nom}</div>`;
+  d.addEventListener("click", () => ouvrirDossier(nom, lot));
+  return d;
+}
+
+function ouvrirDossier(nom, lot) {
+  dTitre.textContent = nom.toUpperCase();
+  dCompte.textContent = lot.length + " application" + (lot.length > 1 ? "s" : "");
+  dGrille.innerHTML = "";
+  lot.slice().sort((a, b) => (a.ordre || 99) - (b.ordre || 99))
+     .forEach(a => dGrille.appendChild(tuile(a, false, true)));
+  dossier.classList.add("on");
+}
+dFermer.addEventListener("click", () => dossier.classList.remove("on"));
+
+function dessinerSection(titre, lot) {
+  const sec = document.createElement("section");
+  const h = document.createElement("h2");
+  h.textContent = titre;
+  sec.appendChild(h);
+  const rang = document.createElement("div");
+  rang.className = "rang";
+  // les applications hors dossier d'abord, puis un dossier par nom
+  const groupes = {};
+  lot.forEach(a => {
+    const k = a.dossier || "";
+    (groupes[k] = groupes[k] || []).push(a);
+  });
+  (groupes[""] || []).forEach(a => rang.appendChild(tuile(a, titre === "Piloter l'ordinateur")));
+  Object.keys(groupes).filter(k => k).forEach(k => rang.appendChild(tuileDossier(k, groupes[k])));
+  sec.appendChild(rang);
+  pages.appendChild(sec);
+}
+
+async function charger() {
+  let apps = [];
+  try {
+    const r = await fetch(`${BASE}/apps/manifeste.json`, { cache:"no-store" });
+    apps = await r.json();
+  } catch (e) { apps = []; }
+  apps = (apps || []).filter(a => !a.cache);
+  pages.innerHTML = "";
+  if (!apps.length) {
+    pages.innerHTML = '<div class="vide">Aucune application installée.</div>';
+    return;
+  }
+  SECTIONS.forEach(s => {
+    const lot = apps.filter(a => (a.cat || "jour") === s.cat)
+                    .sort((a, b) => (a.ordre || 99) - (b.ordre || 99));
+    if (lot.length) dessinerSection(s.titre, lot);
+  });
+  const reste = apps.filter(a => ["pc","jour","plaisir"].indexOf(a.cat || "jour") < 0);
+  if (reste.length) dessinerSection("Autres", reste);
+}
+
+function ouvrir(a) {
+  cadre.src = `${BASE}/apps/${a.id}/${a.fichier || "index.html"}?k=${encodeURIComponent(CLE)}&t=${Date.now()}`;
+  // on quitte la vue dossier : sans ca l'application s'ouvre derriere elle (z-index)
+  dossier.classList.remove("on");
+  vue.classList.add("on");
+  retour.classList.add("on");
+}
+function fermer() {
+  vue.classList.remove("on");
+  retour.classList.remove("on");
+  cadre.src = "about:blank";
+}
+
+document.addEventListener("keydown", e => { if (e.key === "Escape") fermer(); });
+
+// Affichage à la demande : le pont garde la dernière demande (photo Telegram ou
+// /affiche <url>) ; on l'ouvre dès qu'elle change. 2 s de latence max.
+let dernierAff = 0, dernierFermer = 0;
+async function veilleAffichage() {
+  try {
+    const r = await fetch(`${BASE}/apps/etat.json`, { cache: "no-store" });
+    if (!r.ok) return;
+    const e = await r.json();
+    if (!e) return;
+    // consigne de fermeture (fin de la vitrine quand aucune app n'était ouverte)
+    if (e.fermer && e.fermer > dernierFermer) { dernierFermer = e.fermer; fermer(); return; }
+    if (!e.ts) return;
+    if (e.ts <= dernierAff) return;
+    dernierAff = e.ts;
+    if (Date.now() / 1000 - e.ts > 180) return;   // demande trop ancienne
+    if (e.app) {
+      // lancement direct d'une application du launcher (deck, cadre pixel, tableau...)
+      cadre.src = `${BASE}/apps/${e.app}/${e.fichier || "index.html"}?k=${encodeURIComponent(CLE)}`;
+      // la vitrine occupe tout l'écran : pas de bouton ⌂ par-dessus l'affichage
+      if (e.app === "vitrine") { retour.classList.remove("on"); } else { retour.classList.add("on"); }
+    } else if (e.affiche) {
+      cadre.src = `${BASE}/apps/affiche/index.html?u=${encodeURIComponent(e.affiche)}`;
+    } else {
+      return;
+    }
+    vue.classList.add("on");
+    if (e.app !== "vitrine") retour.classList.add("on");
+  } catch (err) { /* serveur momentanément absent : on réessaiera */ }
+}
+veilleAffichage();
+setInterval(veilleAffichage, 2000);
+
+// ---- Alertes de tache terminee -----------------------------------------------
+// N'importe quoi peut en poster une (agent du VPS Pro, script du PC, cron) :
+//   POST /notif/<jeton>  {"titre": "...", "texte": "...", "ic": "✅"}
+// Elles s'EMPILENT cote pont (kv/notifs.json) et se deroulent ici une par une,
+// plein ecran, 10 s chacune (ou un tap pour passer).
+const alerte = document.getElementById("alerte");
+let notifsVues = -1, fileNotifs = [], minuteurNotif = null;
+
+function montreAlerte() {
+  if (!fileNotifs.length) { alerte.classList.remove("on"); return; }
+  const n = fileNotifs[0];
+  document.getElementById("a-ic").textContent = n.ic || "🔔";
+  document.getElementById("a-ti").textContent = n.titre || "";
+  document.getElementById("a-co").textContent = n.texte || "";
+  document.getElementById("a-num").textContent = fileNotifs.length > 1
+    ? (fileNotifs.length + " en attente") : (n.src || "");
+  alerte.classList.add("on");
+  clearTimeout(minuteurNotif);
+  minuteurNotif = setTimeout(notifSuivante, 10000);
+}
+
+function notifSuivante() {
+  clearTimeout(minuteurNotif);
+  fileNotifs.shift();
+  montreAlerte();
+}
+alerte.addEventListener("click", notifSuivante);
+
+async function veilleNotifs() {
+  try {
+    const r = await fetch(`${BASE}/a/${encodeURIComponent(CLE)}/kv/notifs`, { cache: "no-store" });
+    if (!r.ok) return;
+    const liste = await r.json();
+    if (!Array.isArray(liste)) return;
+    const maintenant = Date.now() / 1000;
+    liste.forEach(n => {
+      const id = Number(n.id || 0);
+      if (id <= notifsVues) return;
+      notifsVues = Math.max(notifsVues, id);
+      if (maintenant - Number(n.ts || 0) > 300) return;   // deja vue ailleurs
+      fileNotifs.push(n);
+    });
+    if (!alerte.classList.contains("on") && fileNotifs.length) montreAlerte();
+  } catch (e) { /* pont absent */ }
+}
+veilleNotifs();
+setInterval(veilleNotifs, 1500);
+
+// Plein écran natif au premier contact : c'est ce qui masque la barre d'adresse du navigateur.
+document.addEventListener("pointerdown", () => {
+  const el = document.documentElement;
+  if (!document.fullscreenElement && el.requestFullscreen) {
+    el.requestFullscreen().catch(() => {});
+  }
+});
+charger();
+setInterval(() => { if (!vue.classList.contains("on") && !dossier.classList.contains("on")) charger(); }, 30000);
+</script>
+</body>
+</html>

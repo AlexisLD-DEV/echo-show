@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Affichage</title>
+<style>
+  html, body { margin:0; height:100%; background:#000; overflow:hidden; }
+  #zone { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; }
+  #zone img { max-width:100vw; max-height:100vh; object-fit:contain; display:block; }
+  #zone iframe { width:100vw; height:100vh; border:0; background:#0b0f17; }
+  #vide { color:#8b949e; font:14px system-ui, sans-serif; text-align:center; padding:24px; }
+</style>
+</head>
+<body>
+<div id="zone"></div>
+
+<script>
+// ?u=<adresse> : si c'est une image on la pose telle quelle, sinon on l'affiche dans un cadre.
+// Le launcher ouvre cette app automatiquement quand le pont signale un nouvel affichage.
+const u = new URLSearchParams(location.search).get("u") || "";
+const zone = document.getElementById("zone");
+
+if (!u) {
+  zone.innerHTML = '<div id="vide">Rien à afficher.<br>Envoie une photo au bot Telegram, ou /affiche &lt;adresse&gt;.</div>';
+} else if (/\.(png|jpe?g|webp|gif|svg|avif)(\?|$)/i.test(u)) {
+  const img = document.createElement("img");
+  img.src = u;
+  img.onerror = () => { zone.innerHTML = '<div id="vide">Image illisible.</div>'; };
+  zone.appendChild(img);
+} else {
+  const f = document.createElement("iframe");
+  f.src = u;
+  f.setAttribute("referrerpolicy", "no-referrer");
+  zone.appendChild(f);
+}
+</script>
+</body>
+</html>

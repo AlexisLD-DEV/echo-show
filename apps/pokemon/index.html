@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pokémon — l'IA joue</title>
+<style>
+  html,body{margin:0;height:100%;background:#05070d;overflow:hidden;color:#eae6da;
+            font:500 14px/1.35 "Helvetica Neue",Arial,sans-serif}
+  #jeu{position:absolute;inset:0}
+  /* On ne garde que le jeu : le chrome d'EmulatorJS (menu, croix tactile, popups) disparaît. */
+  .ejs_menu_bar,.ejs_virtualGamepad_parent,.ejs_settings_parent,.ejs_popup_container,
+  .ejs_context_menu,.ejs_ad_iframe,.ejs_start_button{display:none!important}
+
+  /* La pensée de l'IA, en bas, façon sous-titre. */
+  #pensee{position:absolute;left:0;right:0;bottom:0;padding:9px 14px 11px;z-index:40;
+          background:linear-gradient(transparent,rgba(4,7,14,.86) 26%,rgba(4,7,14,.96));
+          display:flex;align-items:flex-start;gap:10px;pointer-events:none;
+          min-height:52px;box-sizing:border-box}
+  #pensee .avatar{width:22px;height:22px;border-radius:50%;flex:0 0 22px;margin-top:2px;
+          background:radial-gradient(circle at 35% 30%,#7fd3ff,#2b6fd6 60%,#17315e);
+          box-shadow:0 0 10px rgba(90,170,255,.55);animation:souffle 2.4s ease-in-out infinite}
+  @keyframes souffle{50%{transform:scale(1.14);filter:brightness(1.25)}}
+  #texte{font-size:15px;line-height:1.32;letter-spacing:.01em}
+  #fil{position:absolute;top:6px;left:10px;right:104px;z-index:40;pointer-events:none;
+       font-size:11px;color:#a9bdd9;background:rgba(4,7,14,.55);border-radius:7px;
+       padding:5px 7px;backdrop-filter:blur(2px)}
+  #fil div{margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #hud{position:absolute;top:8px;right:12px;z-index:41;font-size:11px;color:#5f7293}
+  #attente{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+           flex-direction:column;gap:10px;z-index:50;background:#05070d}
+  #attente b{font-size:18px;letter-spacing:.05em}
+  #attente i{font-style:normal;color:#7f93b5;font-size:12px}
+</style>
+</head>
+<body>
+<div id="jeu"></div>
+<div id="fil"></div>
+<div id="hud"></div>
+<div id="pensee"><div class="avatar"></div><div id="texte">Je démarre…</div></div>
+<div id="attente"><b>Chargement de Rouge Feu…</b><i id="etape">cœur mGBA en WebAssembly</i></div>
+
+<script>
+  // La page est ouverte par le kiosque : .../apps/pokemon/index.html?k=<cle>
+  const P = new URLSearchParams(location.search);
+  const CLE = P.get('k') || '';
+  const BASE = location.pathname.replace(/\/apps\/.*$/, '').replace(/\/$/, '');
+  // La ROM vit à côté de la page : servie par la route statique /apps/ (jamais purgée,
+  // contrairement à media/ qui ne garde que les 20 derniers fichiers reçus).
+  // L'Echo plafonne a ~12 fps : on saute des images pour rendre du temps au CPU.
+  window.EJS_defaultOptions = {};
+  window.EJS_player = '#jeu';
+  window.EJS_core = 'gba';
+  window.EJS_gameName = 'Pokemon - Version Rouge Feu';
+  window.EJS_gameUrl = BASE + '/apps/pokemon/rom.gba';
+  window.EJS_pathtodata = 'https://cdn.emulatorjs.org/stable/data/';
+  window.EJS_startOnLoaded = true;
+  window.EJS_volume = 0;
+  window.EJS_Buttons = {};          // pas de barre de boutons : le tutoriel "COMMANDES" disparait
+  window.EJS_startOnLoaded = true;
+  window.EJS_ready = function () {
+    const a = document.getElementById('attente');
+    if (a) a.remove();
+    demarrer();
+  };
+</script>
+<script src="https://cdn.emulatorjs.org/stable/data/loader.js"></script>
+
+<script>
+/* ---------------------------------------------------------------- le cerveau ---
+   Deux étages : des réflexes locaux (rapides, gratuits : repérer un écran figé et
+   appuyer sur A) et un modèle de vision appelé toutes les ~9 s pour décider où aller.
+   Le modèle ne voit que l'écran du jeu (240x160) : c'est petit, donc presque gratuit
+   en jetons, et ça évite de payer pour le chrome de l'émulateur.                    */
+const BTN = {B: 0, Y: 1, SELECT: 2, START: 3, UP: 4, DOWN: 5, LEFT: 6, RIGHT: 7, A: 8, X: 9, L: 10, R: 11};
+const REFLEXE_MS = 2600;    // cadence des réflexes locaux (la capture coûte du CPU)
+const PENSEE_MS = 12000;    // rotation de plusieurs clés Groq
+const VITESSE = 1;          // le fast-forward ne change pas le nombre d'images sur l'Echo
+
+const C = {gm: null, fps: 0, actionFin: 0, derniere: 'aucune', fil: [], pensee: 'Je démarre…',
+           signature: '', memes: 0, prochainAppel: 0, appels: 0};
+const el = id => document.getElementById(id);
+window.CERVEAU = C;                 // pour inspecter l'etat du cerveau a distance
+
+function dire(txt, ajouterFil) {
+  C.pensee = txt;
+  el('texte').textContent = txt;
+  if (ajouterFil !== false) {
+    C.fil.unshift(new Date().toLocaleTimeString('fr-FR').slice(0, 8) + ' · ' + txt);
+    C.fil = C.fil.slice(0, 4);
+    el('fil').innerHTML = C.fil.map(t => '<div>' + t.replace(/[<>&]/g, '') + '</div>').join('');
+  }
+}
+
+function bouton(nom, ms) {
+  const i = BTN[nom];
+  // L'émulateur tourne lentement sur l'Echo : un appui plus court qu'une image
+  // n'est jamais lu par le jeu. 260 ms est le plancher sûr.
+  const duree = Math.max(260, ms || 260);
+  C.gm.simulateInput(0, i, 1);
+  C.actionFin = performance.now() + duree;
+  return new Promise(r => setTimeout(() => { C.gm.simulateInput(0, i, 0); r(); }, duree));
+}
+
+/* Empreinte de l'écran : sert à repérer un dialogue figé (alors on spamme A). */
+async function empreinte() {
+  try {
+    const u = await C.gm.screenshot();
+    let h = 0;
+    for (let i = 0; i < u.length; i += 37) h = (h * 31 + u[i]) | 0;
+    return h + ':' + u.length;
+  } catch (e) { return 'ko'; }
+}
+
+function etat() {
+  return {fps: Math.round(C.fps), frames: C.gm.getFrameNum ? C.gm.getFrameNum() : 0,
+          appels: C.appels, derniere: C.derniere,
+          ecran_fige: C.memes >= 1 ? 'oui (dialogue ou menu probable)' : 'non',
+          cadence: 'un pas de marche = environ 2 cases'};
+}
+
+/* Une décision : le pont interroge le modèle (la clé reste côté serveur). */
+async function penser() {
+  C.prochainAppel = performance.now() + PENSEE_MS;
+  let img = '';
+  try {
+    const u = await C.gm.screenshot();
+    let s = '';
+    for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+    img = 'data:image/png;base64,' + btoa(s);
+  } catch (e) { /* on continue sans image */ }
+  try {
+    const r = await fetch(BASE + '/a/' + encodeURIComponent(CLE) + '/ia', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({image: img, etat: etat(), derniere: C.derniere})
+    });
+    const d = await r.json();
+    if (d.appels) C.appels = d.appels;
+    if (d.erreur) {
+      const pause = (Number(d.attente) || 25) * 1000;
+      C.prochainAppel = performance.now() + pause;      // on laisse respirer le quota
+      dire('⏳ ' + d.erreur + ' — je reprends dans ' + Math.round(pause / 1000) + ' s', false);
+    }
+    else {
+      // le modele renvoie parfois du JSON tronque : on ne l'affiche pas tel quel
+      if (d.pensee && d.pensee.trim().charAt(0) !== '{' && d.pensee.indexOf('"pensee"') < 0) {
+        dire(d.pensee);
+      }
+      if (d.action) executer(d.action);
+    }
+  } catch (e) {
+    dire('⚠️ modèle injoignable (' + e.message + ')', false);
+  }
+  var gl = 'gl?';
+  try {
+    var e = window.EJS_emulator;
+    gl = (e && e.supportsWebgl2) ? (e.webgl2Enabled ? 'gl2' : 'gl1') : 'logiciel';
+  } catch (err) { gl = 'gl?'; }
+  el('hud').textContent = C.appels + ' décisions · ' + Math.round(C.fps) + ' fps · ' + gl;
+}
+
+function executer(act) {
+  if (!act) return;
+  // « attendre » n'est pas une action : le tapeur doit continuer a avancer les dialogues
+  if (act.type !== 'attendre') C.derniereAction = performance.now();
+  if (act.type === 'direction' && BTN[act.dir] !== undefined) {
+    const ms = Math.max(400, Math.min(3000, Number(act.ms) || 1500));
+    C.derniere = 'marcher ' + act.dir + ' (' + ms + ' ms)';
+    bouton(act.dir, ms);
+  } else if (act.type === 'press' && BTN[act.bouton] !== undefined) {
+    C.derniere = 'appuyer ' + act.bouton;
+    for (let k = 0; k < 2; k++) setTimeout(() => bouton(act.bouton, 260), k * 420);
+  } else {
+    C.derniere = 'attendre';
+  }
+}
+
+/* Rafale : un dialogue enchaîne plusieurs boîtes. Un seul A toutes les 5 s
+   laissait l'intro du professeur durer dix minutes ; quatre A serrés la font
+   défiler d'un coup. */
+function rafaleA() {
+  C.rafale = true;
+  C.derniere = 'A ×4 (dialogue)';
+  let n = 0;
+  const t = setInterval(function () {
+    if (++n > 4) { clearInterval(t); C.rafale = false; return; }
+    bouton('A', 240);
+  }, 430);
+}
+
+/* Tapeur : un dialogue attend un A, encore et encore. L'ancienne détection par
+   empreinte échouait dès que le texte clignotait, et chaque capture coûtait
+   plusieurs images par seconde à l'émulateur. Ici : aucun screenshot, un A
+   régulier quand le modèle n'a rien demandé. */
+function tapeur() {
+  if (C.amorcage || C.rafale) return;
+  if (performance.now() < C.actionFin) return;
+  if (performance.now() - (C.derniereAction || 0) < 1800) return;   // le modèle agit
+  C.derniere = 'A (dialogue)';
+  C.derniereAction = performance.now();
+  bouton('A', 240);
+}
+
+function demarrer() {
+  // EJS_ready arrive AVANT que le gameManager soit pret : on attend qu'il expose
+  // simulateInput, sinon on lit undefined.getFrameNum (vecu).
+  let essais = 0;
+  const att = setInterval(function () {
+    const e = window.EJS_emulator;
+    const gm = e && e.gameManager;
+    if (gm && typeof gm.simulateInput === 'function' && typeof gm.getFrameNum === 'function') {
+      clearInterval(att);
+      try { lancer(gm); } catch (err) { dire('erreur interne : ' + err.message, false); }
+    } else if (++essais > 120) {
+      clearInterval(att);
+      dire('émulateur muet : gameManager absent après 60 s', false);
+    }
+  }, 500);
+}
+
+/* Le titre, le menu et l'intro du professeur ne demandent aucune intelligence :
+   on martele START et A pendant les premieres secondes, l'emulateur en x3 avale
+   le reste. C'est ce qui fait gagner les deux minutes de demarrage. */
+function amorcage() {
+  const t0 = performance.now();
+  C.amorcage = true;          // reflexe() se tait pendant ce temps : pas de capture
+  const tic = setInterval(function () {
+    if (performance.now() - t0 > 60000) { clearInterval(tic); C.amorcage = false; return; }
+    // START puis A, appuis longs : sur cet écran le jeu ignore les impulsions courtes
+    bouton('START', 520);
+    setTimeout(() => bouton('A', 460), 620);
+  }, 1500);
+  dire('Amorçage : je traverse le titre et les dialogues…');
+}
+
+function lancer(gm) {
+  C.gm = gm;
+  try {
+    if (typeof gm.setFastForwardRatio === 'function') {
+      gm.setFastForwardRatio(VITESSE);
+      if (typeof gm.toggleFastForward === 'function' && !window.EJS_emulator.isFastForward) {
+        gm.toggleFastForward();
+      }
+    }
+  } catch (e) { /* pas de fast-forward : on continue a vitesse normale */ }
+  amorcage();
+  let t0 = performance.now(), f0 = gm.getFrameNum();
+  setInterval(function () {
+    const t = performance.now(), f = gm.getFrameNum();
+    if (t - t0 > 2000) { C.fps = (f - f0) / ((t - t0) / 1000); t0 = t; f0 = f; }
+  }, 1000);
+  setInterval(tapeur, 1250);
+  setInterval(function () { if (performance.now() >= C.prochainAppel) penser(); }, 700);
+  const garde = setInterval(function () {
+    if (gm.getFrameNum() > 100) {
+      clearInterval(garde);
+      dire("Je vois l'écran. Objectif : le badge de Pierre, à Argenta.");
+      penser();
+    }
+  }, 1000);
+}
+
+window.addEventListener('error', function (e) {
+  const t = el('etape');
+  if (t) t.textContent = 'erreur : ' + (e.message || 'chargement');
+});
+</script>
+</body>
+</html>

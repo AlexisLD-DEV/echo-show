@@ -1,0 +1,8 @@
+{
+  "nom": "Vidéo",
+  "ico": "🎬",
+  "desc": "YouTube et Twitch en plein écran",
+  "ordre": 4,
+  "cat": "pc",
+  "fichier": "index.html"
+}

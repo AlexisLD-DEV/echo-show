@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=960, initial-scale=1">
+<title>Tableau</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; background: #06080d; color: #e8edf6;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  #tete {
+    display: flex; align-items: baseline; gap: 14px;
+    padding: 6px 14px 4px; height: 32px;
+  }
+  #tete h1 { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: .4px; }
+  #tete .sous { font-size: 12px; color: #7d8ea6; }
+  #heure { margin-left: auto; font-size: 12px; color: #7d8ea6; letter-spacing: 2px; }
+
+  #grille {
+    display: flex; flex-wrap: wrap; gap: 6px;
+    padding: 0 12px 6px; align-content: flex-start;
+  }
+  .tuile {
+    position: relative; width: 118px; height: 62px; border-radius: 7px;
+    overflow: hidden; cursor: pointer; background: #10151d;
+    border: 1px solid #1d2634; display: flex; align-items: flex-end;
+    transition: transform .12s ease, border-color .12s ease;
+  }
+  .tuile:active { transform: scale(.965); border-color: #2f81f7; }
+  .tuile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .tuile .voile {
+    position: absolute; inset: 0;
+    background: linear-gradient(to top, rgba(4,7,12,.92) 0%, rgba(4,7,12,.35) 46%, transparent 78%);
+  }
+  .tuile .nom {
+    position: relative; z-index: 2; width: 100%; padding: 3px 6px;
+    font-size: 10.5px; font-weight: 600; line-height: 1.1;
+    display: flex; align-items: center; gap: 5px;
+  }
+  .tuile .nom .ic { font-size: 13px; opacity: .95; }
+  .tuile .tag {
+    position: absolute; top: 5px; left: 5px; z-index: 2;
+    font-size: 9px; letter-spacing: .6px; text-transform: uppercase;
+    padding: 2px 5px; border-radius: 4px; background: rgba(6,9,15,.72);
+    color: #9fb4cf; border: 1px solid rgba(255,255,255,.07);
+  }
+  .tuile.sans img { display: none; }
+  .tuile.sans { background: radial-gradient(120% 120% at 30% 10%, #1a2333 0%, #0d1219 70%); }
+  .tuile .grosic {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-size: 22px; opacity: .55;
+  }
+  .sect {
+    flex: 0 0 100%; font-size: 11px; letter-spacing: 1.4px; text-transform: uppercase;
+    color: #64748b; margin: 4px 2px 0; padding-top: 3px; border-top: 1px solid #151c26;
+  }
+  .sect:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
+
+  /* bouton de remise à zéro, discret, avec confirmation en deux temps */
+  .rst {
+    position: absolute; top: 4px; right: 4px; z-index: 3;
+    width: 26px; height: 26px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 13px; line-height: 1; color: #cdd9ea;
+    background: rgba(8,12,20,.66); border: 1px solid rgba(255,255,255,.14);
+  }
+  .rst:active { background: rgba(255,255,255,.22); }
+  .rst.arme {
+    width: auto; padding: 0 8px; border-radius: 13px;
+    background: #b91c1c; border-color: #ef4444; color: #fff;
+    font: 700 10px system-ui, sans-serif; letter-spacing: .4px;
+  }
+  #avis {
+    position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%) translateY(20px);
+    background: rgba(12,18,28,.94); border: 1px solid #24303f; color: #cfe0f5;
+    font: 600 12px system-ui, sans-serif; padding: 9px 16px; border-radius: 999px;
+    opacity: 0; pointer-events: none; transition: opacity .25s, transform .25s; z-index: 20;
+  }
+  #avis.vu { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+<div id="tete">
+  <h1>Tableau</h1>
+  <span class="sous">choisis un cadre ou un monde</span>
+  <span id="heure"></span>
+</div>
+<div id="grille"></div>
+<div id="avis"></div>
+
+<script>
+(function () {
+  "use strict";
+  var CLE = new URLSearchParams(location.search).get("k") || "";
+  var BASE = location.pathname.replace(/\/apps\/.*$/, "").replace(/\/$/, "");
+  var V = "?t=" + Date.now();   // Cloudflare garde 4 h : sans ça, un correctif reste invisible
+
+  var NOMS_CADRES = {
+    collines: "Collines", espace: "Espace", ocean: "Océan", course: "Course",
+    cyberpunk: "Cyberpunk", foret: "Forêt", desert: "Désert", japon: "Japon",
+    donjon: "Donjon", cafe: "Café", hiver: "Hiver", ruines: "Ruines"
+  };
+  var ICONES = {
+    orbite: "✦", bille: "⚙", maree: "🌊", grimpeur: "🧗", ronron: "🐱",
+    fourmiliere: "🐜", cristaux: "💎", tamagotchi: "🥚", pc: "🖥",
+    carte: "📺", systeme: "⚙", deck: "🎛", affiche: "🖼"
+  };
+  var CACHEES = { launcher: 1, tableau: 1, pixel: 1, affiche: 1, testcookie: 1 };
+
+  var grille = document.getElementById("grille");
+
+  function heure() {
+    var d = new Date();
+    document.getElementById("heure").textContent =
+      d.toTimeString().slice(0, 5) + " · " +
+      d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+  }
+  heure(); setInterval(heure, 30000);
+
+  function tuile(opts) {
+    var a = document.createElement("div");
+    a.className = "tuile" + (opts.img ? "" : " sans");
+    a.innerHTML =
+      (opts.img
+        ? '<img src="' + opts.img + '" alt="" onerror="this.style.display=\'none\';' +
+          'this.nextElementSibling.style.display=\'flex\'">' +
+          '<div class="grosic" style="display:none">' + (opts.ic || "•") + "</div>"
+        : '<div class="grosic">' + (opts.ic || "•") + "</div>") +
+      '<div class="voile"></div>' +
+
+      '<div class="nom"><span class="ic">' + (opts.ic || "") + "</span><span>" + opts.nom + "</span></div>";
+    a.addEventListener("click", function () { location.href = opts.href; });
+
+    if (opts.reset) {
+      var b = document.createElement("div");
+      b.className = "rst";
+      b.textContent = "\u27f2";
+      var arme = 0;
+      b.addEventListener("click", function (ev) {
+        ev.stopPropagation();                 // ne pas ouvrir l'app en même temps
+        if (!arme) {
+          arme = 1; b.className = "rst arme"; b.textContent = "effacer ?";
+          setTimeout(function () {
+            if (arme === 1) { arme = 0; b.className = "rst"; b.textContent = "\u27f2"; }
+          }, 3000);
+          return;
+        }
+        arme = 2; b.textContent = "\u2026";
+        fetch(BASE + "/a/" + encodeURIComponent(CLE) + "/reset/" + encodeURIComponent(opts.reset),
+              { method: "POST" })
+          .then(function () { avis(opts.nom + " remis à zéro"); })
+          .catch(function () { avis("échec de la remise à zéro"); })
+          .then(function () { b.className = "rst"; b.textContent = "\u27f2"; arme = 0; });
+      });
+      b.addEventListener("pointerdown", function (ev) { ev.stopPropagation(); });
+      a.appendChild(b);
+    }
+    grille.appendChild(a);
+  }
+
+  var avisT = null;
+  function avis(txt) {
+    var d = document.getElementById("avis");
+    d.textContent = txt;
+    d.classList.add("vu");
+    clearTimeout(avisT);
+    avisT = setTimeout(function () { d.classList.remove("vu"); }, 2200);
+  }
+
+  function section(titre) {
+    var d = document.createElement("div");
+    d.className = "sect";
+    d.textContent = titre;
+    grille.appendChild(d);
+  }
+
+  function vignette(id) {
+    return "vignettes/" + id + ".png" + V;
+  }
+
+  // Les deux listes sont chargées en parallèle puis dessinées dans un ordre FIXE :
+  // sinon la section la plus rapide s'affiche en premier et la grille change d'ordre
+  // d'un chargement à l'autre.
+  var pCadres = fetch(BASE + "/apps/pixel/liste.json" + V, { cache: "no-store" })
+    .then(function (r) { return r.json(); }).catch(function () { return []; });
+  var pApps = fetch(BASE + "/apps/manifeste.json" + V, { cache: "no-store" })
+    .then(function (r) { return r.json(); }).catch(function () { return []; });
+
+  Promise.all([pCadres, pApps]).then(function (res) {
+    var liste = res[0] || [], apps = res[1] || [];
+
+    section("Cadres · " + liste.length);
+    liste.forEach(function (f) {
+      var id = String(f).replace(/\.js$/, "");
+      tuile({
+        nom: NOMS_CADRES[id] || id, ic: "\ud83d\uddbc", img: vignette(id),
+        href: BASE + "/apps/pixel/index.html?k=" + encodeURIComponent(CLE) + "&scene=" + id
+      });
+    });
+
+    var jeux = [], mondes = [], outils = [];
+    apps.forEach(function (a) {
+      if (CACHEES[a.id]) return;
+      var t = {
+        nom: a.nom || a.id, ic: a.ico || ICONES[a.id] || "\u2022",
+        img: vignette(a.id),
+        reset: (a.id === "pc" || a.id === "deck" || a.id === "systeme" ||
+                a.id === "carte" || a.id === "rouen" || a.id === "courrier" ||
+                a.id === "ecran2") ? null : a.id,
+        href: BASE + "/apps/" + a.id + "/" + (a.fichier || "index.html") + "?k=" +
+              encodeURIComponent(CLE)
+      };
+      if (a.id === "fourmiliere" || a.id === "cristaux") mondes.push(t);
+      else if (a.id === "pc" || a.id === "carte" || a.id === "systeme" ||
+               a.id === "tamagotchi" || a.id === "deck" || a.id === "courrier" ||
+               a.id === "ecran2" || a.id === "compte") outils.push(t);
+      else jeux.push(t);
+    });
+    if (jeux.length) { section("Jeux · " + jeux.length); jeux.forEach(tuile); }
+    if (mondes.length) { section("Mondes vivants · " + mondes.length); mondes.forEach(tuile); }
+    if (outils.length) { section("Outils · " + outils.length); outils.forEach(tuile); }
+  }).catch(function () { section("Chargement impossible"); });
+}());
+</script>
+</body>
+</html>

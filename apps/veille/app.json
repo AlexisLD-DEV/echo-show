@@ -1,0 +1,10 @@
+{
+  "id": "veille",
+  "nom": "Veille",
+  "ico": "🌧",
+  "desc": "Pluie de code",
+  "ordre": 94,
+  "cat": "plaisir",
+  "dossier": "Plaisir",
+  "fichier": "index.html"
+}

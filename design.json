@@ -1,0 +1,459 @@
+{
+  "soleil": {
+    "azimut_deg": 212.3,
+    "elevation_deg": 12.9,
+    "direction": [
+      -0.534352,
+      0.22325,
+      -0.845262
+    ],
+    "lumiere_rgb": [
+      255,
+      218,
+      180
+    ],
+    "ombre_rgb": [
+      77,
+      89,
+      117
+    ],
+    "densite_ombre": 0.55,
+    "temperature_k": 4500,
+    "ambiante_rgb": [
+      92,
+      102,
+      122
+    ],
+    "facteur_ombre": 4.4,
+    "ombre_15m_m": 66,
+    "azimut_ombre_deg": 32.3,
+    "alpha_final": 1,
+    "cumul_ombres": false,
+    "direction_convention": "sin_az_sin_el_cos_az",
+    "projection_ombre": "facteur_mesure",
+    "ombre_geometrie": "polygones_sol_opaques",
+    "ombre_decoupe_recepteur": true,
+    "ombre_surelevation_distance": false
+  },
+  "brume": {
+    "couleur_rgb": [
+      190,
+      202,
+      214
+    ],
+    "distance_m": 260,
+    "densite": 1,
+    "exposant": 2.4
+  },
+  "materiaux": {
+    "enduit": {
+      "motif_m": [
+        0.6,
+        0.6
+      ],
+      "teinte_rgb": [
+        224,
+        216,
+        198
+      ],
+      "variation": 0.03
+    },
+    "calcaire": {
+      "motif_m": [
+        0.45,
+        0.3
+      ],
+      "teinte_rgb": [
+        232,
+        225,
+        207
+      ],
+      "variation": 0.05
+    },
+    "brique": {
+      "motif_m": [
+        0.232,
+        0.077
+      ],
+      "teinte_rgb": [
+        161,
+        91,
+        69
+      ],
+      "variation": 0.07,
+      "element_m": [
+        0.22,
+        0.065
+      ],
+      "joint_m": 0.012,
+      "periode_texture_m": [
+        0.232,
+        0.154
+      ],
+      "decalage_rangee_m": 0.116
+    },
+    "beton": {
+      "motif_m": [
+        1.2,
+        0.6
+      ],
+      "teinte_rgb": [
+        177,
+        178,
+        171
+      ],
+      "variation": 0.03
+    },
+    "ardoise": {
+      "motif_m": [
+        0.3,
+        0.22
+      ],
+      "teinte_rgb": [
+        66,
+        76,
+        88
+      ],
+      "variation": 0.05
+    },
+    "tuile": {
+      "motif_m": [
+        0.168,
+        0.095
+      ],
+      "teinte_rgb": [
+        160,
+        98,
+        72
+      ],
+      "variation": 0.05,
+      "element_m": [
+        0.168,
+        0.268
+      ]
+    },
+    "zinc": {
+      "motif_m": [
+        0.43,
+        1.2
+      ],
+      "teinte_rgb": [
+        151,
+        162,
+        169
+      ],
+      "variation": 0.02,
+      "axe_longitudinal_constant": true
+    },
+    "bois": {
+      "motif_m": [
+        0.16,
+        1.2
+      ],
+      "teinte_rgb": [
+        88,
+        66,
+        49
+      ],
+      "variation": 0.04
+    },
+    "colombage": {
+      "motif_m": [
+        1.2,
+        3
+      ],
+      "teinte_rgb": [
+        88,
+        66,
+        49
+      ],
+      "variation": 0.04,
+      "largeur_pan_m": 0.16,
+      "entraxe_m": 1.2,
+      "remplissage_rgb": [
+        224,
+        216,
+        198
+      ]
+    }
+  },
+  "repartition": {
+    "par_type_batiment": {
+      "1": "enduit",
+      "2": "enduit",
+      "3": "calcaire",
+      "4": "calcaire",
+      "5": "brique",
+      "6": "calcaire",
+      "7": "enduit",
+      "8": "bois",
+      "9": "beton"
+    },
+    "colombage_si_cl": true,
+    "brique_si_decennie": [
+      1850,
+      1939
+    ],
+    "priorites": [
+      "colombage",
+      "beton_epoque",
+      "brique_epoque",
+      "par_type_batiment"
+    ],
+    "beton_si_decennie": [
+      1960,
+      1989
+    ],
+    "beton_si_types": [
+      1,
+      2,
+      3,
+      5,
+      6,
+      7,
+      9
+    ],
+    "brique_si_types": [
+      1,
+      2,
+      3,
+      5,
+      7
+    ],
+    "ep_inconnu": 0,
+    "bt_defaut": 7,
+    "cl_defaut": 0,
+    "couleur_declaree_cle": "cc",
+    "couleur_declaree_prioritaire": true,
+    "couleur_colombage_cible": "remplissage",
+    "materiau_aleatoire": false,
+    "teinte_batiment_aleatoire": false,
+    "toiture_defaut": "ardoise",
+    "tuile_active": false,
+    "zinc_automatique": false,
+    "cl_colombage_valeur": 1,
+    "bornes_ep_inclusives": true,
+    "ep_unite": "annee_debut_decennie"
+  },
+  "facade": {
+    "hauteur_etage_m": 3,
+    "fenetre_m": [
+      1.05,
+      1.45
+    ],
+    "allege_m": 0.95,
+    "volets_si_type": [
+      1
+    ],
+    "balcon_si": {
+      "types": [
+        2
+      ],
+      "hauteur_min_m": 15
+    },
+    "encadrement_m": 0.12,
+    "linteau_m": 0.12,
+    "appui_m": 0.12,
+    "volet_m": [
+      0.525,
+      1.45
+    ],
+    "balcon_representation": "masque_frontal",
+    "fer_rgb": [
+      54,
+      59,
+      63
+    ],
+    "vitre_rgb": [
+      66,
+      84,
+      101
+    ],
+    "fondu_details_m": [
+      30,
+      80
+    ],
+    "details_supprimes": [
+      "poignees",
+      "gonds",
+      "petits_carreaux",
+      "barreaux_fins",
+      "volutes",
+      "reliefs_joints"
+    ],
+    "boutiques_aleatoires": false
+  },
+  "rue": {
+    "bordure_h_m": 0.14,
+    "bordure_l_m": 0.3,
+    "passage": {
+      "bande_m": 0.5,
+      "ecart_m": 0.5,
+      "couleur_rgb": [
+        232,
+        229,
+        216
+      ],
+      "source": "cr"
+    },
+    "mobilier_m": {
+      "1": 0.9,
+      "2": 1.8,
+      "3": 0.45,
+      "4": 1.5,
+      "7": 3.2,
+      "8": 2.6,
+      "9": 2.2
+    },
+    "mobilier_axes": {
+      "1": "hauteur",
+      "2": "longueur",
+      "3": "largeur",
+      "4": "hauteur",
+      "7": "hauteur",
+      "8": "hauteur",
+      "9": "hauteur"
+    },
+    "caniveau": {
+      "couleur_rgb": [
+        77,
+        89,
+        99
+      ],
+      "emprise": "bordure",
+      "relief": false
+    },
+    "bordure_rgb": [
+      177,
+      178,
+      171
+    ],
+    "chaussee_rgb": [
+      100,
+      104,
+      108
+    ],
+    "trottoir_rgb": [
+      177,
+      174,
+      164
+    ],
+    "mobilier_source": "fu",
+    "mobilier_proche_m": 40,
+    "mobilier_limite_m": 80,
+    "abri_velo_confirmation_requise": true,
+    "mobilier_codes_conserves": [
+      6,
+      10,
+      11,
+      12
+    ]
+  },
+  "budget": {
+    "sommets_max": 22000,
+    "textures_max": 2,
+    "largeur_texture_px": 512,
+    "hauteur_texture_px": 512,
+    "appels_dessin_max": 8,
+    "fps_min": 30,
+    "passes_transparentes": 0,
+    "framebuffers_hors_ecran": 0,
+    "textures_gpu_mio_max": 2,
+    "sommets_repartition": {
+      "ville": 15000,
+      "ombres": 1560,
+      "rue_mobilier": 3000,
+      "facades": 1200,
+      "reserve_ciel": 1240
+    },
+    "atlas": [
+      "enseignes",
+      "materiaux"
+    ],
+    "texture_format": "RGBA8",
+    "ordre_reduction": [
+      "facades_additionnelles",
+      "mobilier_lointain",
+      "ombres_lointaines"
+    ],
+    "bibliotheques_externes": false,
+    "assets_externes": false,
+    "triangles_contenant_camera": false,
+    "comptage_sommets": "references_soumises_ciel_inclus",
+    "textures_gpu_mio_base": 2,
+    "passes_opaques": 1
+  },
+  "ambiance": {
+    "ciel_haut_rgb": [
+      91,
+      126,
+      165
+    ],
+    "ciel_horizon_rgb": [
+      190,
+      202,
+      214
+    ],
+    "plafond_matiere_rgb": 240,
+    "heure_bleue": {
+      "intensite_directe": 0,
+      "densite_ombre": 0,
+      "ambiante_rgb": [
+        71,
+        86,
+        117
+      ],
+      "ciel_haut_rgb": [
+        24,
+        39,
+        68
+      ],
+      "ciel_horizon_rgb": [
+        83,
+        103,
+        134
+      ],
+      "brume": {
+        "couleur_rgb": [
+          83,
+          103,
+          134
+        ],
+        "distance_m": 220,
+        "densite": 1,
+        "exposant": 2.4
+      },
+      "emission_rgb": [
+        255,
+        206,
+        145
+      ],
+      "halo": false,
+      "allumage_aleatoire": false
+    }
+  },
+  "filtrage": {
+    "motif_min_m": 0.05,
+    "fondu_fin_m": [
+      8,
+      24
+    ],
+    "fondu_grossier_m": [
+      30,
+      80
+    ],
+    "joints_fins": "couleur_moyenne",
+    "texture": "lineaire",
+    "mipmaps_par_cellule": false,
+    "uv": "locaux",
+    "hash_autorise": "hash21",
+    "mipmaps": false,
+    "marges_cellules": "bords_dupliques",
+    "variation_mode": "modulation_periodique_multiplicative"
+  },
+  "sources": {
+    "brief": "BRIEF-ASTRA-REALISME.md",
+    "tuile": "https://edilians.com/plate-17x27-phalempin.html",
+    "zinc": "https://www.vmzinc.com/fr-fr/joint-debout"
+  }
+}

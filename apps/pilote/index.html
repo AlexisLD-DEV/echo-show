@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Ordinateur</title>
+<style>
+  :root {
+    --fond:#0b1018; --carte:#161f2c; --carte2:#202e41; --bord:#303e50;
+    --bordok:#3d7562; --bordko:#8b505c; --panneau:#101722;
+    --txt:#f3f6fc; --doux:#b0bfd1; --accent:#87b9ff;
+    --ok:#7ce4ad; --ko:#ff9ba7; --attente:#ffd58a;
+    --lueur:0 0 0 rgba(0,0,0,0);
+  }
+
+  /* ---- themes : seules les variables changent, la mise en page est identique ---- */
+  [data-theme="violet"] {
+    --fond:#08050f; --carte:#150f26; --carte2:#1e1535; --bord:#332a58;
+    --bordok:#4a3f78; --bordko:#7a3350; --panneau:#110c1e;
+    --txt:#f2eefc; --doux:#b0a6cd; --accent:#a97bff;
+    --ok:#8ee0b4; --ko:#ff9ba7; --attente:#ffd58a;
+    --lueur:0 0 24px rgba(169,123,255,.16);
+  }
+  [data-theme="cyberpunk"] {
+    --fond:#05030c; --carte:#140a22; --carte2:#1e0d31; --bord:#4a1160;
+    --bordok:#0d6f7a; --bordko:#8a1240; --panneau:#0b0516;
+    --txt:#f7ecff; --doux:#c39bd8; --accent:#ff2e88;
+    --ok:#00e5ff; --ko:#ff4d6d; --attente:#ffd166;
+    --lueur:0 0 26px rgba(255,46,136,.26);
+  }
+  [data-theme="cozy"] {
+    --fond:#120e0a; --carte:#1f1812; --carte2:#2a2018; --bord:#3d3128;
+    --bordok:#5a4636; --bordko:#7a4038; --panneau:#180f0b;
+    --txt:#f7ecdf; --doux:#c4b09a; --accent:#e9a765;
+    --ok:#9fd18a; --ko:#e58a7a; --attente:#f0c078;
+    --lueur:0 0 24px rgba(233,167,101,.14);
+  }
+  [data-theme="matrix"] {
+    --fond:#000701; --carte:#04150a; --carte2:#062012; --bord:#0f3d20;
+    --bordok:#1c6b36; --bordko:#6b1f2c; --panneau:#010c04;
+    --txt:#d4ffe1; --doux:#6fbf8a; --accent:#29ff77;
+    --ok:#29ff77; --ko:#ff5f6d; --attente:#c8ff5f;
+    --lueur:0 0 26px rgba(41,255,119,.20);
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { width:100%; height:100%; margin:0; overflow:hidden; }
+  body { background:var(--fond); color:var(--txt); user-select:none;
+         font-family:"Segoe UI",Arial,sans-serif; }
+  button { margin:0; padding:0; font:inherit; color:inherit; cursor:pointer;
+           -webkit-appearance:none; appearance:none; touch-action:manipulation; }
+  button:focus { outline:2px solid var(--accent); outline-offset:3px; }
+  button:focus:not(:focus-visible) { outline:none; }
+  svg.ic { display:block; fill:none; stroke:currentColor; stroke-width:1.8;
+           stroke-linecap:round; stroke-linejoin:round; }
+
+  /* 960 × 480 : 64 px d'en-tête + 310 px de grille + 106 px de média. */
+  header { height:64px; padding:0 20px; display:flex; align-items:center; }
+  .marque { display:flex; align-items:center; flex-shrink:0; }
+  .marque > svg { width:28px; height:28px; margin-right:12px; color:var(--accent); }
+  h1 { margin:0; font-size:24px; line-height:30px; font-weight:700; letter-spacing:-.5px; }
+  .etat { flex:1; min-width:0; margin:0 22px; text-align:right;
+          overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+          color:var(--doux); font-size:15px; line-height:22px;
+          font-variant-numeric:tabular-nums; }
+  #heure { padding-left:20px; border-left:1px solid var(--bord); font-size:26px;
+           line-height:30px; font-weight:600; font-variant-numeric:tabular-nums; }
+
+  #grille { height:calc(100% - 170px); padding:0 16px 12px; display:grid;
+            grid-template-columns:repeat(3,minmax(0,1fr)); column-gap:12px; }
+  .groupe { min-height:0; display:flex; flex-direction:column; }
+  .groupe.systeme { grid-column:span 2; }
+  h2 { height:26px; flex-shrink:0; margin:0; padding:1px 4px 0;
+       font-size:11px; line-height:18px; letter-spacing:1.8px; font-weight:700; color:var(--doux); }
+  .actions { flex:1; min-height:0; display:grid; grid-template-rows:repeat(2,minmax(0,1fr)); gap:12px; }
+  .systeme .actions { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .b,.m { position:relative; min-width:0; background:var(--carte);
+          border:1px solid var(--bord); border-radius:16px;
+          box-shadow:0 4px 12px rgba(0,0,0,.16), inset 0 1px 0 rgba(255,255,255,.035), var(--lueur);
+          display:flex; flex-direction:column; align-items:center; justify-content:center;
+          transition:transform .1s,border-color .15s,background-color .15s; }
+  .b:active,.m:active { transform:scale(.975); background:var(--carte2); border-color:var(--accent); }
+  .b .ico { color:var(--accent); margin-bottom:7px; }
+  .b .ico svg { width:44px; height:44px; }
+  .b .lb { font-size:20px; line-height:25px; font-weight:600; letter-spacing:-.2px; }
+  .b .v { min-height:20px; margin-top:3px; font-size:15px; line-height:20px; color:var(--doux); }
+  .b.on,.m.on { border-color:var(--bordok); }
+  .b.off,.m.off { border-color:var(--bordko); }
+  .b.on .ico,.b.on .v,.m.on svg,.m.on .label { color:var(--ok); }
+  .b.off .ico,.b.off .v,.m.off svg,.m.off .label { color:var(--ko); }
+  .b.on .v,.b.off .v { font-weight:600; }
+  .b.on .v:before,.b.off .v:before { content:""; display:inline-block; width:7px; height:7px;
+                                  margin:0 7px 2px 0; border-radius:50%; background:currentColor; }
+
+  /* Pleine largeur. Les six cibles tactiles font 84 px de haut. */
+  /* right:70px laisse le bouton d'accueil du launcher accessible. */
+  #media { position:fixed; left:0; right:70px; bottom:10px; height:96px;
+           padding:6px 2px 6px 16px; display:grid; grid-template-columns:repeat(6,minmax(0,1fr));
+           gap:10px; background:var(--panneau); border:1px solid var(--bord); border-radius:16px; }
+  #media .m { height:82px; border-radius:13px; }
+  .m svg { width:34px; height:34px; margin-bottom:5px; }
+  .m .label { font-size:15px; line-height:20px; font-weight:600; }
+
+  /* Le retour remplace l'état, sans déplacer le pictogramme ni le libellé. */
+  .detail { display:none; position:absolute; left:4px; right:4px; bottom:10px;
+            height:26px; font-size:20px; line-height:26px; font-weight:700;
+            text-align:center; background:var(--carte); border-radius:6px; }
+  .m .detail { bottom:9px; height:23px; font-size:18px; line-height:23px; }
+  .attente .detail,.fait .detail,.erreur .detail { display:block; }
+  .attente .v,.fait .v,.erreur .v,
+  .m.attente .label,.m.fait .label,.m.erreur .label { visibility:hidden; }
+  .b.attente,.m.attente { border-color:var(--attente); }
+  .b.fait,.m.fait { border-color:var(--ok); box-shadow:inset 0 0 0 1px var(--ok); }
+  .b.erreur,.m.erreur { border-color:var(--ko); box-shadow:inset 0 0 0 1px var(--ko); }
+  .attente .detail { color:var(--attente); }
+  .fait .detail { color:var(--ok); }
+  .erreur .detail { color:var(--ko); }
+
+  #b-theme { width:36px; height:36px; flex-shrink:0; margin-left:14px; border-radius:11px;
+             background:transparent; border:1px solid transparent; color:var(--doux);
+             display:flex; align-items:center; justify-content:center; opacity:.6;
+             transition:opacity .15s,color .15s,border-color .15s; }
+  #b-theme:active,#b-theme:hover { opacity:1; color:var(--accent); border-color:var(--bord); }
+  #b-theme svg { width:21px; height:21px; }
+
+  #palettes { position:fixed; top:60px; right:14px; z-index:30; display:flex; gap:8px;
+              padding:12px 14px; background:var(--panneau); border:1px solid var(--bord);
+              border-radius:16px; box-shadow:0 16px 40px rgba(0,0,0,.55); }
+  #palettes[hidden] { display:none; }
+  .pal { width:66px; background:none; border:0; display:flex; flex-direction:column;
+         align-items:center; gap:7px; }
+  .pal .rond { width:40px; height:40px; border-radius:50%;
+               border:2px solid rgba(255,255,255,.22); transition:transform .12s,box-shadow .15s; }
+  .pal:active .rond { transform:scale(.92); }
+  .pal .nom { font-size:11px; line-height:14px; color:var(--doux); letter-spacing:.3px; }
+  .pal.actif .nom { color:var(--txt); font-weight:700; }
+  .pal.actif .rond { box-shadow:0 0 0 3px var(--accent), 0 0 18px var(--accent); }
+  .pal[data-theme="bleu"] .rond { background:linear-gradient(145deg,#87b9ff,#0b1018); }
+  .pal[data-theme="violet"] .rond { background:linear-gradient(145deg,#a97bff,#08050f); }
+  .pal[data-theme="cyberpunk"] .rond { background:linear-gradient(145deg,#ff2e88,#00e5ff); }
+  .pal[data-theme="cozy"] .rond { background:linear-gradient(145deg,#e9a765,#120e0a); }
+  .pal[data-theme="matrix"] .rond { background:linear-gradient(145deg,#29ff77,#000701); }
+
+  #vue { position:fixed; top:0; right:0; bottom:0; left:0; z-index:9; background:var(--panneau);
+         display:flex; flex-direction:column; align-items:center; justify-content:center; }
+  #vue[hidden] { display:none; }
+  #vue img { max-width:100%; max-height:calc(100% - 48px); object-fit:contain; background:#000; }
+  #vue .legende { margin-top:10px; font-size:16px; line-height:22px; color:var(--doux); }
+  #vue .fermer { position:absolute; top:12px; right:12px; width:48px; height:48px;
+                 border:1px solid var(--bord); border-radius:14px; background:var(--carte);
+                 display:flex; align-items:center; justify-content:center; }
+  #vue .fermer svg { width:26px; height:26px; }
+</style>
+</head>
+<body>
+
+<!-- Une grille 24 × 24, un trait de 1,8 et les mêmes terminaisons arrondies. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-travail" viewBox="0 0 24 24">
+    <path d="M6 16H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2M2 6h12"/>
+    <rect x="7" y="8" width="15" height="14" rx="2"/><path d="M7 12h15"/>
+  </symbol>
+  <symbol id="i-matrix" viewBox="0 0 24 24">
+    <path d="M3 2v3m0 4v2m0 4v5M9 3h2v4H9V3Zm1 8v3m0 4v4M16 2v3m-1 4h2v4h-2V9Zm1 8v3M22 4v4m0 4v3m0 4v3"/>
+  </symbol>
+  <symbol id="i-bureau" viewBox="0 0 24 24">
+    <rect x="2" y="3" width="20" height="14" rx="2"/>
+    <path d="M8 21h8m-4-4v4M5 6h4v4H5zM5 13h4"/>
+  </symbol>
+  <symbol id="i-capturepc" viewBox="0 0 24 24">
+    <path d="M2 8V4a2 2 0 0 1 2-2h4m8 0h4a2 2 0 0 1 2 2v4M2 16v4a2 2 0 0 0 2 2h4m8 0h4a2 2 0 0 0 2-2v-4M4 12s3-5 8-5 8 5 8 5-3 5-8 5-8-5-8-5Z"/>
+    <circle cx="12" cy="12" r="2"/>
+  </symbol>
+  <symbol id="i-verrou" viewBox="0 0 24 24">
+    <rect x="4" y="10" width="16" height="12" rx="2"/>
+    <path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v3"/>
+    <circle cx="12" cy="15" r=".8" fill="currentColor" stroke="none"/>
+  </symbol>
+  <symbol id="i-ecrantoggle" viewBox="0 0 24 24">
+    <rect x="2" y="3" width="20" height="14" rx="2"/>
+    <path d="M8 21h8m-4-4v4m0-15v4m-3-3a4 4 0 1 0 6 0"/>
+  </symbol>
+  <symbol id="i-ecrantoggle-off" viewBox="0 0 24 24">
+    <path d="M8 3h12a2 2 0 0 1 2 2v10M2 5v10a2 2 0 0 0 2 2h13M8 21h8m-4-4v4M2 2l20 20"/>
+  </symbol>
+  <symbol id="i-precedent" viewBox="0 0 24 24">
+    <path d="M19 5v14L8 12 19 5Z" fill="currentColor"/><path d="M5 5v14"/>
+  </symbol>
+  <symbol id="i-musique" viewBox="0 0 24 24">
+    <rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/>
+    <rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/>
+  </symbol>
+  <symbol id="i-suivant" viewBox="0 0 24 24">
+    <path d="M5 5v14l11-7L5 5Z" fill="currentColor"/><path d="M19 5v14"/>
+  </symbol>
+  <symbol id="i-volmoins" viewBox="0 0 24 24">
+    <path d="M3 9h4l5-4v14l-5-4H3V9Zm13 3h6"/>
+  </symbol>
+  <symbol id="i-volplus" viewBox="0 0 24 24">
+    <path d="M3 9h4l5-4v14l-5-4H3V9Zm13 3h6m-3-3v6"/>
+  </symbol>
+  <symbol id="i-muetpc" viewBox="0 0 24 24">
+    <path d="M3 9h4l5-4v14l-5-4H3V9Zm13 0 6 6m0-6-6 6"/>
+  </symbol>
+  <symbol id="i-son" viewBox="0 0 24 24">
+    <path d="M3 9h4l5-4v14l-5-4H3V9Zm13 0a5 5 0 0 1 0 6m3-9a9 9 0 0 1 0 12"/>
+  </symbol>
+  <symbol id="i-fermer" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+</svg>
+
+<header>
+  <div class="marque"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-bureau"/></svg><h1>Ordinateur</h1></div>
+  <div class="etat" id="etat">Connexion au PC…</div>
+  <time id="heure" aria-label="Heure locale">--:--</time>
+  <button id="b-theme" aria-label="Changer de thème" title="Thème">
+    <svg class="ic" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="8.6"/>
+      <circle cx="9" cy="9.6" r="1.25" fill="currentColor" stroke="none"/>
+      <circle cx="15" cy="9.6" r="1.25" fill="currentColor" stroke="none"/>
+      <circle cx="13.6" cy="15" r="1.25" fill="currentColor" stroke="none"/>
+    </svg>
+  </button>
+</header>
+
+<div id="palettes" hidden role="group" aria-label="Choix du thème">
+  <button class="pal" data-theme="bleu"><span class="rond"></span><span class="nom">Bleu</span></button>
+  <button class="pal" data-theme="violet"><span class="rond"></span><span class="nom">Violet</span></button>
+  <button class="pal" data-theme="cyberpunk"><span class="rond"></span><span class="nom">Cyber</span></button>
+  <button class="pal" data-theme="cozy"><span class="rond"></span><span class="nom">Cozy</span></button>
+  <button class="pal" data-theme="matrix"><span class="rond"></span><span class="nom">Matrix</span></button>
+</div>
+
+<main id="grille" aria-label="Commandes du PC">
+  <section class="groupe" aria-labelledby="titre-disposition">
+    <h2 id="titre-disposition">DISPOSITION</h2><div class="actions" id="disposition"></div>
+  </section>
+  <section class="groupe systeme" aria-labelledby="titre-systeme">
+    <h2 id="titre-systeme">SYSTÈME</h2><div class="actions" id="systeme"></div>
+  </section>
+</main>
+
+<nav id="media" aria-label="Commandes média">
+  <button type="button" class="m" data-id="precedent" aria-label="Précédent">
+    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-precedent"/></svg><span class="label">Précédent</span><span class="detail" role="status"></span></button>
+  <button type="button" class="m" data-id="musique" aria-label="Pause">
+    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-musique"/></svg><span class="label">Pause</span><span class="detail" role="status"></span></button>
+  <button type="button" class="m" data-id="suivant" aria-label="Suivant">
+    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-suivant"/></svg><span class="label">Suivant</span><span class="detail" role="status"></span></button>
+  <button type="button" class="m" data-id="volmoins" aria-label="Volume moins">
+    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-volmoins"/></svg><span class="label">Volume −</span><span class="detail" role="status"></span></button>
+  <button type="button" class="m" data-id="volplus" aria-label="Volume plus">
+    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-volplus"/></svg><span class="label">Volume +</span><span class="detail" role="status"></span></button>
+  <button type="button" class="m" data-id="muetpc" id="b-son" aria-label="Activer ou couper le son">
+    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use id="son-use" href="#i-son"/></svg>
+    <span class="label" id="son-v">Son actif</span><span class="detail" role="status"></span></button>
+</nav>
+
+<div id="vue" hidden role="dialog" aria-label="Aperçu de l'écran du PC">
+  <button type="button" class="fermer" aria-label="Fermer l'aperçu"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-fermer"/></svg></button>
+  <img id="vueimg" alt="Capture du PC">
+  <div class="legende" id="vueleg" role="status">—</div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var CLE = new URLSearchParams(location.search).get("k") || "";
+  var BASE = location.pathname.replace(/\/apps\/.*$/, "").replace(/\/$/, "");
+  var A = BASE + "/a/" + encodeURIComponent(CLE);
+
+  // Commandes comprises par l'agent du PC (liste fermee cote PowerShell).
+  var BOUTONS = [
+    { id:"travail",     ic:"travail",     lb:"Travail",       s:"Mes fenêtres",    groupe:"disposition" },
+    { id:"matrix",      ic:"matrix",      lb:"Matrix · veille",s:"Pluie de code",   groupe:"disposition" },
+    { id:"bureau",      ic:"bureau",      lb:"Bureau",        s:"Réduire tout",    groupe:"systeme" },
+    { id:"capturepc",   ic:"capturepc",   lb:"Aperçu écran",  s:"Voir le PC",      groupe:"systeme" },
+    { id:"verrou",      ic:"verrou",      lb:"Verrouiller",   s:"Session Windows", groupe:"systeme" },
+    { id:"ecrantoggle", ic:"ecrantoggle", lb:"Écran",         s:"", etat:"ecran",  groupe:"systeme" }
+  ];
+
+  var sys = { muet:false, ecran:true, vol:null };
+
+  function poster(nom, objet) {
+    return fetch(A + "/kv/" + nom, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(objet)
+    });
+  }
+
+  // ---- apercu de la capture : seulement pour le bouton « Aperçu »
+  var vue = document.getElementById("vue");
+  var vueimg = document.getElementById("vueimg");
+  var vueleg = document.getElementById("vueleg");
+  var minuterie = null;
+  function cacheCapture() { vue.hidden = true; vueimg.removeAttribute("src"); }
+  function montreCapture() {
+    vueleg.textContent = "capture en cours…";
+    vueimg.onload = function () {
+      vueleg.textContent = "écran du PC · " +
+        new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+    };
+    vueimg.onerror = function () { vueleg.textContent = "capture indisponible"; };
+    vueimg.src = A + "/capture?t=" + Date.now();
+    vue.hidden = false;
+    clearTimeout(minuterie);
+    minuterie = setTimeout(cacheCapture, 60000);
+  }
+  vue.addEventListener("click", cacheCapture);
+
+  // ---- etat son / ecran publie par l'agent dans kv/pcsys.json
+  function dessineEtat() {
+    var son = document.getElementById("b-son");
+    var sv = document.getElementById("son-v");
+    var use = document.getElementById("son-use");
+    if (son) {
+      son.classList.toggle("off", !!sys.muet);
+      son.classList.toggle("on", !sys.muet);
+      sv.textContent = sys.muet ? "Son coupé"
+        : (sys.vol === null ? "Son actif" : "Son " + sys.vol + " %");
+      if (use) { use.setAttribute("href", sys.muet ? "#i-muetpc" : "#i-son"); }
+    }
+    var ec = document.querySelector('[data-etat="ecran"]');
+    if (ec) {
+      ec.classList.toggle("off", !sys.ecran);
+      ec.classList.toggle("on", !!sys.ecran);
+      var v = ec.querySelector(".v");
+      if (v) { v.textContent = sys.ecran ? "Allumé" : "Éteint"; }
+      var u = ec.querySelector("use");
+      if (u) { u.setAttribute("href", sys.ecran ? "#i-ecrantoggle" : "#i-ecrantoggle-off"); }
+    }
+  }
+
+  function litEtat() {
+    fetch(A + "/kv/pcsys", { cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (o) {
+        if (!o || typeof o !== "object") { return; }
+        sys.muet = !!o.muet;
+        sys.vol = (typeof o.volume === "number") ? o.volume : null;
+        sys.ecran = (o.ecran === undefined) ? true : !!o.ecran;
+        dessineEtat();
+      })
+      .catch(function () {});
+  }
+  litEtat(); setInterval(litEtat, 4000);
+
+  // ---- envoi d'une commande au PC + accuse de reception
+  function envoyer(id, el, surOk) {
+    var did = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    var detail = el ? el.querySelector(".detail") : null;
+    function effaceRetour() {
+      setTimeout(function () {
+        if (el) { el.classList.remove("fait", "erreur"); }
+        if (detail) { detail.textContent = ""; }
+      }, 3500);
+    }
+    if (el) { el.classList.remove("fait", "erreur"); el.classList.add("attente"); }
+    if (detail) { detail.textContent = "envoi…"; }
+    poster("pccmd", { id: did, cmd: id, ts: Math.round(Date.now() / 1000) })
+      .then(function () {
+        if (detail) { detail.textContent = "au PC…"; }
+        var n = 0;
+        var chk = setInterval(function () {
+          n++;
+          if (n >= 12) {
+            clearInterval(chk);
+            if (el) { el.classList.remove("attente"); el.classList.add("erreur"); }
+            if (detail) { detail.textContent = "Sans réponse"; }
+            effaceRetour();
+            return;
+          }
+          fetch(A + "/kv/pcack", { cache: "no-store" })
+            .then(function (r) { return r.json(); })
+            .then(function (o) {
+              if (o && o.id === did) {
+                clearInterval(chk);
+                if (el) { el.classList.remove("attente"); el.classList.add(o.ok ? "fait" : "erreur"); }
+                if (detail) { detail.textContent = o.ok ? "Effectué" : "Échec au PC"; }
+                if (surOk && o.ok) { surOk(o); }
+                effaceRetour();
+              }
+            })
+            .catch(function () {});
+
+        }, 1000);
+      })
+      .catch(function () {
+        if (el) { el.classList.remove("attente"); el.classList.add("erreur"); }
+        if (detail) { detail.textContent = "Erreur réseau"; }
+        effaceRetour();
+      });
+  }
+
+  // ---- grille
+  BOUTONS.forEach(function (b) {
+    var el = document.createElement("button");
+    el.type = "button";
+    el.className = "b";
+    el.setAttribute("data-id", b.id);
+    el.setAttribute("aria-label", b.lb);
+    if (b.etat) { el.setAttribute("data-etat", b.etat); }
+    el.innerHTML =
+      '<span class="ico"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-' + b.ic + '"/></svg></span>' +
+      '<span class="lb">' + b.lb + '</span>' +
+      '<span class="v">' + (b.s || "") + '</span>' +
+      '<span class="detail" role="status"></span>';
+    el.addEventListener("click", function () {
+      var id = b.id;
+      if (id === "ecrantoggle") { id = sys.ecran ? "veilleepc" : "reveilpc"; }
+      envoyer(id, el, function () {
+        if (b.id === "ecrantoggle") { sys.ecran = !sys.ecran; dessineEtat(); }
+        if (b.id === "capturepc") { montreCapture(); }
+        setTimeout(litEtat, 1500);
+      });
+    });
+    document.getElementById(b.groupe).appendChild(el);
+  });
+
+  // ---- barre media
+  var media = document.getElementById("media");
+  media.addEventListener("click", function (ev) {
+    var el = ev.target;
+    while (el && el !== media && !el.getAttribute("data-id")) { el = el.parentNode; }
+    if (!el || el === media) { return; }
+    var id = el.getAttribute("data-id");
+    envoyer(id, el, function () {
+      if (id === "muetpc") { sys.muet = !sys.muet; dessineEtat(); }
+      setTimeout(litEtat, 1500);
+    });
+  });
+
+  function etat() {
+    fetch(A + "/kv/pc", { cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (p) {
+        var el = document.getElementById("etat");
+        if (!p || !p.nom) { el.textContent = "PC hors ligne"; return; }
+        var ram = p.ram_used_mb ? (p.ram_used_mb / 1024).toFixed(1).replace(".", ",") + " Go" : "";
+        el.textContent = p.nom + " · CPU " + Math.round(p.cpu_pct || 0) + " %" + (ram ? " · RAM " + ram : "");
+      })
+      .catch(function () { document.getElementById("etat").textContent = "PC hors ligne"; });
+  }
+  function horloge() {
+    document.getElementById("heure").textContent = new Date().toLocaleTimeString("fr-FR", {
+      hour:"2-digit", minute:"2-digit"
+    });
+  }
+  horloge(); setInterval(horloge, 1000);
+  etat(); setInterval(etat, 8000);
+  dessineEtat();
+
+  // ---- themes : choix garde d'une session a l'autre
+  var THEMES = ["bleu", "violet", "cyberpunk", "cozy", "matrix"];
+  var bTheme = document.getElementById("b-theme");
+  var palettes = document.getElementById("palettes");
+  function appliqueTheme(t) {
+    if (THEMES.indexOf(t) < 0) { t = "bleu"; }
+    document.documentElement.setAttribute("data-theme", t);
+    var ps = palettes.querySelectorAll(".pal");
+    for (var i = 0; i < ps.length; i++) {
+      ps[i].classList.toggle("actif", ps[i].getAttribute("data-theme") === t);
+    }
+    try { localStorage.setItem("pilote-theme", t); } catch (e) {}
+  }
+  var choisi = "bleu";
+  try { choisi = localStorage.getItem("pilote-theme") || "bleu"; } catch (e) {}
+  appliqueTheme(choisi);
+  bTheme.addEventListener("click", function () { palettes.hidden = !palettes.hidden; });
+  palettes.addEventListener("click", function (ev) {
+    var el = ev.target;
+    while (el && el !== palettes && !el.getAttribute("data-theme")) { el = el.parentNode; }
+    if (!el || el === palettes) { return; }
+    appliqueTheme(el.getAttribute("data-theme"));
+    palettes.hidden = true;
+  });
+  document.addEventListener("click", function (ev) {
+    if (palettes.hidden) { return; }
+    if (palettes.contains(ev.target) || bTheme.contains(ev.target)) { return; }
+    palettes.hidden = true;
+  }, true);
+}());
+</script>
+</body>
+</html>

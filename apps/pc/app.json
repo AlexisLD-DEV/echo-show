@@ -1,0 +1,8 @@
+{
+  "nom": "PC (détail)",
+  "ico": "🖥",
+  "desc": "Disques, mémoire, températures",
+  "ordre": 15,
+  "cat": "jour",
+  "dossier": "Système"
+}

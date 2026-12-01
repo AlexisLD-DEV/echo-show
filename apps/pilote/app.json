@@ -1,0 +1,8 @@
+{
+  "nom": "Ordinateur",
+  "ico": "🖥️",
+  "desc": "Fenetres, YouTube, volume, verrouillage",
+  "ordre": 1,
+  "cat": "pc",
+  "fichier": "index.html"
+}

@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="minuit">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=960, initial-scale=1">
+<title>Deck</title>
+<style>
+  /* ---------- thèmes ---------- */
+  :root[data-theme="minuit"] {
+    --fond: #0b1020; --fond2: #0e1730; --carte: rgba(255,255,255,.045); --bord: rgba(255,255,255,.09);
+    --txt: #eaf0ff; --doux: #8b9bc4; --accent: #6ea8fe; --accent2: #a78bfa;
+    --ok: #4ade80; --warn: #fbbf24; --err: #f87171; --jauge: linear-gradient(90deg,#6ea8fe,#a78bfa);
+    --rail: rgba(255,255,255,.10); --appui: rgba(110,168,254,.16);
+    --halo1: rgba(110,168,254,.15); --halo2: rgba(167,139,250,.13);
+    --otp1: rgba(110,168,254,.30); --otp2: rgba(255,255,255,.06);
+  }
+  :root[data-theme="papier"] {
+    --fond: #f4f1ec; --fond2: #eae5dd; --carte: rgba(255,255,255,.72); --bord: rgba(30,25,20,.10);
+    --txt: #1e1a16; --doux: #7a7167; --accent: #c2410c; --accent2: #0f766e;
+    --ok: #15803d; --warn: #b45309; --err: #b91c1c; --jauge: linear-gradient(90deg,#c2410c,#e8894f);
+    --rail: rgba(30,25,20,.13); --appui: rgba(194,65,12,.13);
+    --halo1: rgba(194,65,12,.10); --halo2: rgba(15,118,110,.10);
+    --otp1: rgba(194,65,12,.20); --otp2: rgba(255,255,255,.55);
+  }
+  :root[data-theme="neon"] {
+    --fond: #05060a; --fond2: #0a0d16; --carte: rgba(255,255,255,.04); --bord: rgba(255,255,255,.10);
+    --txt: #f2f7ff; --doux: #7b88a8; --accent: #22d3ee; --accent2: #f472b6;
+    --ok: #34d399; --warn: #fde047; --err: #fb7185; --jauge: linear-gradient(90deg,#22d3ee,#7c9dff);
+    --rail: rgba(255,255,255,.11); --appui: rgba(34,211,238,.17);
+    --halo1: rgba(34,211,238,.16); --halo2: rgba(244,114,182,.14);
+    --otp1: rgba(34,211,238,.28); --otp2: rgba(255,255,255,.05);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; background: var(--fond); color: var(--txt);
+    font-family: "Roboto", "Helvetica Neue", system-ui, -apple-system, "Segoe UI", sans-serif;
+    user-select: none; touch-action: manipulation;
+    transition: background .45s ease, color .45s ease;
+  }
+  body::before {                       /* halo discret, pas de flou coûteux */
+    content: ""; position: fixed; inset: 0; pointer-events: none;
+    background:
+      radial-gradient(60% 70% at 8% 0%, var(--halo1) 0%, transparent 60%),
+      radial-gradient(50% 60% at 100% 100%, var(--halo2) 0%, transparent 62%);
+  }
+  #app { position: fixed; inset: 0; padding: 12px 14px 12px; display: flex; flex-direction: column; }
+
+  /* ---------- entête ---------- */
+  #tete { display: flex; align-items: center; gap: 10px; height: 26px; flex: 0 0 auto; }
+  #tete .titre { font-size: 13px; font-weight: 700; letter-spacing: 2.4px; text-transform: uppercase; }
+  #tete .heure { font-size: 12px; color: var(--doux); letter-spacing: 1.6px; margin-left: 2px; }
+  #tete .etat { margin-left: auto; display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--doux); letter-spacing: .6px; }
+  .pastille { width: 8px; height: 8px; border-radius: 50%; background: var(--err); box-shadow: 0 0 0 3px rgba(248,113,113,.16); }
+  .pastille.ok { background: var(--ok); box-shadow: 0 0 0 3px rgba(74,222,128,.18); }
+  .themes { display: flex; gap: 6px; margin-left: 12px; }
+  .themes i {
+    width: 16px; height: 16px; border-radius: 50%; cursor: pointer;
+    border: 1px solid rgba(255,255,255,.25); opacity: .55; transition: opacity .2s, transform .2s;
+  }
+  .themes i.on { opacity: 1; transform: scale(1.14); }
+  .themes i[data-t="minuit"] { background: linear-gradient(135deg,#6ea8fe,#a78bfa); }
+  .themes i[data-t="papier"] { background: linear-gradient(135deg,#f4f1ec,#c2410c); }
+  .themes i[data-t="neon"]   { background: linear-gradient(135deg,#22d3ee,#f472b6); }
+
+  /* ---------- corps ---------- */
+  #corps { flex: 1 1 auto; display: grid; grid-template-columns: 1fr 372px; gap: 12px; margin-top: 10px; min-height: 0; }
+
+  .carte {
+    background: var(--carte); border: 1px solid var(--bord); border-radius: 18px;
+    padding: 12px 14px; position: relative; overflow: hidden;
+  }
+  .carte h2 {
+    margin: 0 0 8px; font-size: 10.5px; font-weight: 700; letter-spacing: 2px;
+    text-transform: uppercase; color: var(--doux);
+  }
+
+  /* carte PC */
+  #pc { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  #pc .haut { display: flex; align-items: flex-start; gap: 14px; }
+  #pc .nompc { font-size: 20px; font-weight: 600; letter-spacing: .4px; line-height: 1.1; }
+  #pc .souspc { font-size: 11.5px; color: var(--doux); margin-top: 3px; letter-spacing: .8px; }
+  #pc .cpu { margin-left: auto; text-align: right; }
+  #pc .cpu .val { font-size: 44px; font-weight: 300; line-height: .9; font-variant-numeric: tabular-nums; }
+  #pc .cpu .val small { font-size: 16px; font-weight: 600; opacity: .6; margin-left: 2px; }
+  #pc .cpu .lab { font-size: 10px; letter-spacing: 2px; color: var(--doux); text-transform: uppercase; }
+
+  #graphe { width: 100%; height: 62px; display: block; }
+
+  .ligne { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+  .ligne .k { color: var(--doux); width: 46px; letter-spacing: 1.2px; text-transform: uppercase; font-size: 10px; }
+  .ligne .v { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .rail { flex: 1; height: 6px; border-radius: 4px; background: var(--rail); overflow: hidden; }
+  .rail span { display: block; height: 100%; border-radius: 4px; background: var(--jauge); transition: width .7s cubic-bezier(.22,.61,.36,1); }
+
+  #disques { display: flex; gap: 8px; flex-wrap: wrap; }
+  .disque {
+    flex: 1 1 0; min-width: 92px; border: 1px solid var(--bord); border-radius: 12px;
+    padding: 6px 9px; font-size: 11px;
+  }
+  .disque .d { display: flex; justify-content: space-between; color: var(--doux); letter-spacing: .6px; }
+  .disque .barre { margin-top: 5px; height: 4px; border-radius: 3px; background: var(--rail); overflow: hidden; }
+  .disque .barre span { display: block; height: 100%; background: var(--jauge); }
+  .disque.plein .barre span { background: linear-gradient(90deg, var(--warn), var(--err)); }
+
+  /* top processus */
+  #tops { display: flex; flex-direction: column; gap: 6px; }
+  .proc { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+  .proc .n { width: 132px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .proc .p { width: 44px; text-align: right; font-variant-numeric: tabular-nums; color: var(--doux); }
+  .proc .rail { height: 5px; }
+
+  /* colonne actions */
+  #droite { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  #actions {
+    flex: 1 1 auto; display: grid; grid-template-columns: repeat(3, 1fr);
+    grid-auto-rows: 1fr; gap: 8px; padding-bottom: 44px;    /* le ⌂ du kiosque occupe le coin bas-droit */
+  }
+  .btn {
+    border: 1px solid var(--bord); border-radius: 15px; background: var(--carte);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    cursor: pointer; transition: transform .09s ease, border-color .18s ease, background .18s ease;
+    -webkit-user-select: none; user-select: none;
+  }
+  .btn .ic { font-size: 21px; line-height: 1; display: flex; }
+  .btn .ic svg { width: 23px; height: 23px; color: var(--txt); opacity: .92; }
+  .btn .lb { font-size: 10.5px; letter-spacing: .3px; color: var(--doux); text-align: center; padding: 0 4px; }
+  .btn:active, .btn.pousse { transform: scale(.94); border-color: var(--accent); background: var(--appui); }
+  .btn.fait { border-color: var(--ok); }
+  .btn.erreur { border-color: var(--err); }
+  .btn.attente { border-color: var(--warn); animation: battre 1s ease-in-out infinite; }
+  @keyframes battre { 0%,100% { opacity: .6; } 50% { opacity: 1; } }
+
+  #pied {
+    flex: 0 0 auto; height: 18px; display: flex; align-items: center; gap: 10px;
+    font-size: 11px; color: var(--doux); letter-spacing: .5px;
+  }
+  #pied .lat { margin-left: auto; }
+
+  /* ---------- code reçu : prend la place des processus, jamais celle des boutons ---------- */
+  #otp {
+    display: none; position: relative; border-radius: 16px; padding: 10px 14px 12px;
+    background: linear-gradient(150deg, var(--otp1), var(--otp2) 60%, transparent);
+    border: 1px solid var(--accent); overflow: hidden;
+  }
+  #otp.vu { display: block; animation: lever .32s cubic-bezier(.22,.61,.36,1); }
+  @keyframes lever { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  #otp .qui { font-size: 10px; letter-spacing: 2.2px; text-transform: uppercase; color: var(--doux); }
+  #otp .code {
+    font-family: "SF Mono", "Roboto Mono", ui-monospace, monospace;
+    font-size: 48px; font-weight: 700; letter-spacing: 9px; line-height: 1.1; margin: 2px 0 3px;
+    font-variant-numeric: tabular-nums;
+  }
+  #otp .src { font-size: 11.5px; color: var(--doux); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #otp .fermer {
+    position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center; font-size: 13px;
+    color: var(--doux); cursor: pointer; border: 1px solid var(--bord);
+  }
+  .themes i { width: 20px; height: 20px; }
+
+  /* ---------- animation de veille ---------- */
+  #rideau {
+    position: fixed; inset: 0; z-index: 90; pointer-events: none; opacity: 0;
+    background: radial-gradient(circle at 50% 50%, #000 0%, #000 55%, #05070c 100%);
+    display: flex; align-items: center; justify-content: center;
+  }
+  #rideau.actif { animation: dormir 1.5s ease forwards; }
+  #rideau .mot {
+    color: #6f7d97; font-size: 13px; letter-spacing: 5px; text-transform: uppercase;
+    opacity: 0;
+  }
+  #rideau.actif .mot { animation: mot 1.5s ease forwards; }
+  @keyframes dormir {
+    0% { opacity: 0; }
+    35% { opacity: 1; }
+    100% { opacity: 1; }
+  }
+  @keyframes mot {
+    0%, 30% { opacity: 0; letter-spacing: 5px; }
+    60% { opacity: .9; letter-spacing: 8px; }
+    100% { opacity: 0; letter-spacing: 10px; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="tete">
+    <span class="titre">Deck</span>
+    <span class="heure" id="heure"></span>
+    <span class="etat"><span class="pastille" id="pouls"></span><span id="etattexte">PC hors ligne</span></span>
+    <span class="themes">
+      <i data-t="minuit" title="Minuit"></i>
+      <i data-t="papier" title="Papier"></i>
+      <i data-t="neon" title="Néon"></i>
+    </span>
+  </div>
+
+  <div id="corps">
+    <div class="carte" id="pc">
+      <div class="haut">
+        <div>
+          <div class="nompc" id="nompc">—</div>
+          <div class="souspc" id="souspc">en attente de mesure</div>
+        </div>
+        <div class="cpu">
+          <div class="val" id="cpuval">—<small>%</small></div>
+          <div class="lab">processeur</div>
+        </div>
+      </div>
+
+      <canvas id="graphe"></canvas>
+
+      <div class="ligne">
+        <span class="k">RAM</span>
+        <span class="v" id="ramtxt">—</span>
+        <span class="rail"><span id="rambar" style="width:0%"></span></span>
+      </div>
+
+      <div id="disques"></div>
+
+      <div id="otp">
+        <div class="fermer" id="otpfermer">✕</div>
+        <div class="qui">code reçu</div>
+        <div class="code" id="otpcode">000000</div>
+        <div class="src" id="otpsrc"></div>
+      </div>
+      <div id="blocproc">
+        <h2 style="margin:8px 0 2px">les plus gourmands</h2>
+        <div id="tops"><div class="proc"><span class="n" style="color:var(--doux)">pas encore de relevé</span></div></div>
+      </div>
+    </div>
+
+    <div id="droite">
+      <div class="carte" id="actions"></div>
+      <div id="pied"><span id="dernier">prêt</span><span class="lat" id="latence"></span></div>
+    </div>
+  </div>
+</div>
+
+
+<div id="rideau"><div class="mot" id="motveille">veille</div></div>
+
+<script>
+(function () {
+  "use strict";
+
+  var CLE  = new URLSearchParams(location.search).get("k") || "";
+  var BASE = location.pathname.replace(/\/apps\/.*$/, "").replace(/\/$/, "");
+  var A = BASE + "/a/" + encodeURIComponent(CLE);
+
+  // ---------- boutons ----------
+  // type "echo" → POST /a/<k>/deck/<id>  (dictionnaire ACTIONS du pont)
+  // type "pc"   → commande déposée dans kv/pccmd, l'agent du PC la relève
+  var BOUTONS = [
+    { id: "reveil",    ic: "soleil", lb: "Réveil",    t: "echo" },
+    { id: "veille",    ic: "lune", lb: "Veille",    t: "echo", anim: "écran" },
+    { id: "accueil",   ic: "maison", lb: "Accueil",   t: "echo" },
+    { id: "retour",    ic: "retour", lb: "Retour",    t: "echo" },
+    { id: "vol_moins", ic: "volmoins", lb: "Volume −",  t: "echo" },
+    { id: "vol_plus",  ic: "volplus", lb: "Volume +",  t: "echo" },
+    { id: "muet",      ic: "muet", lb: "Muet",      t: "echo" },
+    { id: "lecture",   ic: "lecture", lb: "Lecture",   t: "echo" },
+    { id: "capture",   ic: "appareil", lb: "Capture",   t: "echo" },
+    { id: "statut",    ic: "graphe", lb: "Statut",    t: "echo" },
+    { id: "fenetres",  ic: "fenetres", lb: "Ranger",    t: "pc" },
+    { id: "veilleepc", ic: "ecran", lb: "Veille PC", t: "pc", anim: "pc" }
+  ];
+
+
+  // Icônes vectorielles : dessinées ici, elles ne dépendent pas de la police emoji
+  // du WebView (le Jelly en affiche certaines en noir et blanc ou de travers).
+  var CHEMINS = {
+    soleil: '<circle cx="12" cy="12" r="4.2"/><path d="M12 2.4v2.6M12 19v2.6M2.4 12h2.6M19 12h2.6M5.2 5.2l1.9 1.9M16.9 16.9l1.9 1.9M18.8 5.2l-1.9 1.9M7.1 16.9l-1.9 1.9"/>',
+    lune: '<path d="M20 14.2A8.2 8.2 0 0 1 9.8 4 8.4 8.4 0 1 0 20 14.2z"/>',
+    maison: '<path d="M3.2 11.4 12 3.4l8.8 8"/><path d="M5.6 10.6V20h12.8v-9.4"/><path d="M9.8 20v-5.6h4.4V20"/>',
+    retour: '<path d="M20 12H5.2"/><path d="M10.4 6.4 4.6 12l5.8 5.6"/>',
+    volmoins: '<path d="M4 9.6h3.4L12 5.4v13.2L7.4 14.4H4z"/><path d="M16 9.8h5M18.5 7.3v5"/>',
+    volplus: '<path d="M4 9.6h3.4L12 5.4v13.2L7.4 14.4H4z"/><path d="M16.4 12h5.2M18.9 9.5v5"/>',
+    muet: '<path d="M4 9.6h3.4L12 5.4v13.2L7.4 14.4H4z"/><path d="M16.2 9.6 21 14.4M21 9.6l-4.8 4.8"/>',
+    lecture: '<path d="M8.4 5.6 18.6 12 8.4 18.4z"/>',
+    appareil: '<path d="M3.4 8.4h3.2l1.4-2h6l1.4 2h3.8v10H3.4z"/><circle cx="12" cy="13" r="3.4"/>',
+    graphe: '<path d="M4 20V13M9.4 20V8.4M14.8 20v-5.6M20.2 20V5"/>',
+    fenetres: '<rect x="3.6" y="4.4" width="7.2" height="6.4" rx="1"/><rect x="13.2" y="4.4" width="7.2" height="6.4" rx="1"/><rect x="3.6" y="13.2" width="7.2" height="6.4" rx="1"/><rect x="13.2" y="13.2" width="7.2" height="6.4" rx="1"/>',
+    ecran: '<rect x="3" y="4.6" width="18" height="11.4" rx="1.4"/><path d="M9 20h6M12 16v4"/>'
+  };
+  function icone(nom) {
+    var d = CHEMINS[nom] || CHEMINS.graphe;
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" '
+         + 'stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
+  }
+
+  var THEMES = ["minuit", "papier", "neon"];
+  var hist = { t: [], cpu: [], ram: [] };        // repli local si kv/pchist est absent
+  var dernierVu = 0, otpVu = 0, theme = "minuit";
+
+  var elHeure = document.getElementById("heure");
+  var elPouls = document.getElementById("pouls");
+  var elEtat  = document.getElementById("etattexte");
+  var elNom   = document.getElementById("nompc");
+  var elSous  = document.getElementById("souspc");
+  var elCpu   = document.getElementById("cpuval");
+  var elRamT  = document.getElementById("ramtxt");
+  var elRamB  = document.getElementById("rambar");
+  var elDisq  = document.getElementById("disques");
+  var elTops  = document.getElementById("tops");
+  var elDer   = document.getElementById("dernier");
+  var elLat   = document.getElementById("latence");
+  var cvg     = document.getElementById("graphe");
+  var cx2     = cvg.getContext("2d");
+
+  function lireTheme() {
+    try { var t = localStorage.getItem("deck.theme"); if (t && THEMES.indexOf(t) >= 0) theme = t; } catch (e) {}
+    document.documentElement.setAttribute("data-theme", theme);
+    var pts = document.querySelectorAll(".themes i");
+    for (var i = 0; i < pts.length; i++) pts[i].className = pts[i].getAttribute("data-t") === theme ? "on" : "";
+    dessinerGraphe();
+  }
+  function choisirTheme(t) {
+    theme = t; lireTheme();
+    poster("deck-ui", { theme: theme });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll(".themes i"), function (el) {
+    el.addEventListener("click", function () { choisirTheme(el.getAttribute("data-t")); });
+  });
+
+  // ---------- boutons ----------
+  var grille = document.getElementById("actions");
+  BOUTONS.forEach(function (b) {
+    var d = document.createElement("div");
+    d.className = "btn"; d.id = "b-" + b.id;
+    d.innerHTML = "<div class=\"ic\">" + icone(b.ic) + "</div><div class=\"lb\">" + b.lb + "</div>";
+    d.addEventListener("click", function () { appuyer(b, d); });
+    grille.appendChild(d);
+  });
+
+  function dormir(ou, apres) {
+    var r = document.getElementById("rideau");
+    document.getElementById("motveille").textContent = ou === "pc" ? "veille du pc" : "veille";
+    r.classList.remove("actif");
+    void r.offsetWidth;                            // relance l'animation
+    r.classList.add("actif");
+    setTimeout(apres, ou === "pc" ? 900 : 1150);
+    setTimeout(function () { r.classList.remove("actif"); }, 3400);
+  }
+
+  function appuyer(b, el) {
+    el.classList.remove("fait", "erreur", "attente");
+    el.classList.add("pousse");
+    setTimeout(function () { el.classList.remove("pousse"); }, 130);
+    elDer.textContent = b.lb + "…";
+
+    if (b.anim) {
+      dormir(b.anim, function () { envoyer(b, el); });
+      return;
+    }
+    envoyer(b, el);
+  }
+
+  function envoyer(b, el) {
+    var t0 = Date.now();
+    if (b.t === "echo") {
+      fetch(A + "/deck/" + b.id, { method: "POST" })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          el.classList.add(d.ok ? "fait" : "erreur");
+          elLat.textContent = (Date.now() - t0) + " ms";
+          elDer.textContent = b.lb + (d.out ? " · " + String(d.out).slice(0, 60) : "");
+        })
+        .catch(function () { el.classList.add("erreur"); elDer.textContent = b.lb + " · réseau"; })
+        .then(function () { setTimeout(function () { el.classList.remove("fait", "erreur"); }, 1400); });
+      return;
+    }
+    // action PC : dépôt de commande, l'agent du PC la relève et accuse réception
+    var id = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    poster("pccmd", { id: id, cmd: b.id, ts: Math.round(Date.now() / 1000) })
+      .then(function () {
+        el.classList.add("attente");
+        elDer.textContent = b.lb + " · envoyé au PC";
+        var n = 0;
+        var chk = setInterval(function () {
+          n++;
+          fetch(A + "/kv/pcack", { cache: "no-store" })
+            .then(function (r) { return r.json(); })
+            .then(function (o) {
+              if (o && o.id === id) {
+                clearInterval(chk);
+                el.classList.remove("attente"); el.classList.add(o.ok ? "fait" : "erreur");
+                elDer.textContent = b.lb + (o.ok ? " · fait" : " · " + (o.out || "échec"));
+                elLat.textContent = (Date.now() - t0) + " ms";
+                setTimeout(function () { el.classList.remove("fait", "erreur"); }, 1600);
+              }
+            }).catch(function () {});
+          if (n > 12) {
+            clearInterval(chk);
+            el.classList.remove("attente"); el.classList.add("erreur");
+            elDer.textContent = b.lb + " · pas de réponse du PC";
+          }
+        }, 500);
+      })
+      .catch(function () { el.classList.add("erreur"); elDer.textContent = b.lb + " · réseau"; });
+  }
+
+  function poster(nom, obj) {
+    if (!CLE) return Promise.resolve();
+    return fetch(A + "/kv/" + nom, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(obj)
+    });
+  }
+  function lire(nom) {
+    if (!CLE) return Promise.resolve(null);
+    return fetch(A + "/kv/" + nom, { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .catch(function () { return null; });
+  }
+
+  // ---------- données PC ----------
+  function age(ts) { return Math.round(Date.now() / 1000 - (ts || 0)); }
+  function frais(o) { return o && o.ts && age(o.ts) < 45; }
+
+  function peindrePc(o) {
+    var vivant = frais(o);
+    elPouls.className = "pastille" + (vivant ? " ok" : "");
+    elEtat.textContent = vivant ? "PC en ligne · il y a " + age(o.ts) + " s" : "PC hors ligne";
+
+    if (!o || !o.ts) return;
+    elNom.textContent = o.nom || "PC";
+    var morceaux = [];
+    if (o.uptime_s) morceaux.push("allumé depuis " + duree(o.uptime_s));
+    if (typeof o.temp_cpu === "number") morceaux.push(o.temp_cpu + " °C");
+    elSous.textContent = morceaux.join(" · ") || "—";
+
+    if (typeof o.cpu_pct === "number") {
+      elCpu.innerHTML = Math.round(o.cpu_pct) + "<small>%</small>";
+    }
+    if (o.ram_used_mb && o.ram_total_mb) {
+      var p = Math.round(o.ram_used_mb / o.ram_total_mb * 100);
+      elRamT.textContent = (o.ram_used_mb / 1024).toFixed(1) + " / " + (o.ram_total_mb / 1024).toFixed(0) + " Go";
+      elRamB.style.width = p + "%";
+    }
+
+    if (o.disques && o.disques.length) {
+      var h = "";
+      o.disques.forEach(function (d) {
+        var util = d.total_go ? Math.round((1 - d.libre_go / d.total_go) * 100) : 0;
+        h += "<div class=\"disque" + (util > 88 ? " plein" : "") + "\">" +
+             "<div class=\"d\"><span>" + d.nom + "</span><span>" + d.libre_go + " Go libres</span></div>" +
+             "<div class=\"barre\"><span style=\"width:" + util + "%\"></span></div></div>";
+      });
+      elDisq.innerHTML = h;
+    }
+
+    var tops = o.top || o.processus || null;
+    if (tops && tops.length) {
+      var m = 0;
+      tops.forEach(function (p) { m = Math.max(m, p.cpu_pct || p.cpu || 0); });
+      var s = "";
+      tops.slice(0, 3).forEach(function (p) {
+        var v = p.cpu_pct || p.cpu || 0;
+        var nom = String(p.nom || p.name || "?").replace(/\.exe$/i, "");
+        s += "<div class=\"proc\"><span class=\"n\">" + echapper(nom) + "</span>" +
+             "<span class=\"rail\"><span style=\"width:" + (m ? Math.round(v / m * 100) : 0) + "%\"></span></span>" +
+             "<span class=\"p\">" + v.toFixed(0) + "%</span></div>";
+      });
+      elTops.innerHTML = s;
+    }
+
+    // historique : côté pont si présent, sinon mémoire locale
+    if (!hist.t.length || o.ts > hist.t[hist.t.length - 1]) {
+      hist.t.push(o.ts); hist.cpu.push(o.cpu_pct || 0);
+      hist.ram.push(o.ram_total_mb ? o.ram_used_mb / o.ram_total_mb * 100 : 0);
+      var max = 240;
+      if (hist.t.length > max) { hist.t.shift(); hist.cpu.shift(); hist.ram.shift(); }
+      dessinerGraphe();
+    }
+  }
+
+  function duree(s) {
+    var j = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+    if (j) return j + " j " + h + " h";
+    if (h) return h + " h " + m + " min";
+    return m + " min";
+  }
+  function echapper(s) {
+    return String(s).replace(/[&<>"]/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c];
+    });
+  }
+
+  // ---------- graphe (CPU plein, RAM en second plan) ----------
+  function dessinerGraphe() {
+    var dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    var w = cvg.clientWidth || 500, h = 62;
+    cvg.width = Math.round(w * dpr); cvg.height = Math.round(h * dpr);
+    cx2.setTransform(dpr, 0, 0, dpr, 0, 0);
+    cx2.clearRect(0, 0, w, h);
+
+    var st = getComputedStyle(document.documentElement);
+    var accent = st.getPropertyValue("--accent").trim() || "#6ea8fe";
+    var bord = st.getPropertyValue("--bord").trim() || "rgba(255,255,255,.1)";
+
+    // grille
+    cx2.strokeStyle = bord; cx2.lineWidth = 1;
+    [0.25, 0.5, 0.75].forEach(function (f) {
+      cx2.beginPath(); cx2.moveTo(0, Math.round(h * f) + .5); cx2.lineTo(w, Math.round(h * f) + .5); cx2.stroke();
+    });
+
+    var n = hist.cpu.length;
+    if (n < 2) {
+      cx2.fillStyle = bord;
+      cx2.font = "11px system-ui, sans-serif";
+      cx2.fillText("relevés en cours…", 8, h / 2 + 4);
+      return;
+    }
+    function trace(serie, max, alpha, remplir) {
+      var pts = [];
+      for (var i = 0; i < serie.length; i++) {
+        var x = w * i / (serie.length - 1);
+        var y = h - Math.max(0, Math.min(1, serie[i] / max)) * (h - 3) - 1.5;
+        pts.push([x, y]);
+      }
+      cx2.globalAlpha = alpha;
+      cx2.beginPath();
+      cx2.moveTo(pts[0][0], pts[0][1]);
+      for (var k = 1; k < pts.length; k++) cx2.lineTo(pts[k][0], pts[k][1]);
+      cx2.lineWidth = 1.8; cx2.strokeStyle = accent; cx2.lineJoin = "round"; cx2.stroke();
+      if (remplir) {
+        cx2.lineTo(pts[pts.length - 1][0], h); cx2.lineTo(pts[0][0], h); cx2.closePath();
+        var g = cx2.createLinearGradient(0, 0, 0, h);
+        g.addColorStop(0, hexa(accent, .30));
+        g.addColorStop(1, hexa(accent, 0));
+        cx2.fillStyle = g; cx2.fill();
+      }
+      cx2.globalAlpha = 1;
+    }
+    trace(hist.ram, 100, 0.35, false);
+    trace(hist.cpu, 100, 1, true);
+  }
+  function hexa(c, a) {
+    c = (c || "").trim();
+    if (c.charAt(0) === "#") {
+      var n = parseInt(c.slice(1), 16);
+      return "rgba(" + (n >> 16 & 255) + "," + (n >> 8 & 255) + "," + (n & 255) + "," + a + ")";
+    }
+    if (c.indexOf("rgb") === 0) return c.replace("rgb(", "rgba(").replace(")", "," + a + ")");
+    return "rgba(110,168,254," + a + ")";
+  }
+
+  // ---------- code reçu (facteur d'authentification) ----------
+  var otpBox = document.getElementById("otp");
+  var blocProc = document.getElementById("blocproc");
+  function otpAffiche(v) {
+    otpBox.className = v ? "vu" : "";
+    blocProc.style.display = v ? "none" : "";
+  }
+  document.getElementById("otpfermer").addEventListener("click", function () {
+    otpVu = dernierVu; otpAffiche(false);
+  });
+  function peindreOtp(o) {
+    if (!o || !o.code || !o.ts) { otpAffiche(false); return; }
+    if (age(o.ts) > (o.vie_s || 900)) { otpAffiche(false); return; }
+    if (o.ts === otpVu) return;
+    document.getElementById("otpcode").textContent = o.code;
+    document.getElementById("otpsrc").textContent = (o.de || "courriel") + (o.sujet ? " · " + o.sujet : "");
+    dernierVu = otpVu = o.ts;
+    otpAffiche(true);
+    setTimeout(function () { if (otpVu === o.ts) otpAffiche(false); }, 180000);
+  }
+
+  // ---------- horloge + boucle ----------
+  function horloge() {
+    var d = new Date();
+    elHeure.textContent = d.toTimeString().slice(0, 5) + " · " +
+      d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "short" });
+  }
+
+  function rafraichir() {
+    lire("pc").then(peindrePc);
+    lire("otp").then(peindreOtp);
+  }
+  function rafraichirHist() {
+    lire("pchist").then(function (o) {
+      if (o && o.cpu && o.cpu.length > 2) {
+        hist.cpu = o.cpu.slice(-240); hist.ram = (o.ram || []).slice(-240); hist.t = o.t || [];
+        dessinerGraphe();
+      }
+    });
+  }
+
+  lireTheme();
+  lire("deck-ui").then(function (o) {
+    if (o && o.theme && THEMES.indexOf(o.theme) >= 0 && o.theme !== theme) { theme = o.theme; lireTheme(); }
+  });
+  horloge(); setInterval(horloge, 15000);
+  rafraichir(); setInterval(rafraichir, 5000);
+  rafraichirHist(); setInterval(rafraichirHist, 60000);
+  window.addEventListener("resize", dessinerGraphe);
+
+  window.__deck = { peindrePc: peindrePc, peindreOtp: peindreOtp, hist: hist, theme: function () { return theme; } };
+}());
+</script>
+</body>
+</html>

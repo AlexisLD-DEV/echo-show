@@ -1,0 +1,7 @@
+{
+  "nom": "Compte",
+  "ico": "⏳",
+  "desc": "Combien de jours avant les dates qui comptent",
+  "ordre": 10,
+  "cat": "jour"
+}

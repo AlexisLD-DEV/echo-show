@@ -1,0 +1,8 @@
+{
+  "nom": "Agents",
+  "ico": "🤖",
+  "desc": "Etat des sessions Hermes en direct",
+  "ordre": 0,
+  "cat": "pc",
+  "fichier": "index.html"
+}

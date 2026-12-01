@@ -1,0 +1,1674 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,maximum-scale=1">
+<title>Fourmilière</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: #140d07;
+    touch-action: none;
+    -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+  }
+  #monde {
+    position: fixed; left: 0; top: 0;
+    width: 100vw; height: 100vh; display: block;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    touch-action: none;
+  }
+  #resume {
+    position: fixed; left: 50%; bottom: 7%;
+    transform: translateX(-50%);
+    max-width: 84vw; padding: 9px 15px; border-radius: 5px;
+    background: rgba(22, 14, 7, 0.88);
+    border: 1px solid #6b4a26;
+    box-shadow: 0 0 0 1px rgba(0,0,0,.5);
+    color: #ecdfc2;
+    font: 13px/1.45 "Courier New", Courier, monospace;
+    letter-spacing: .3px; text-align: center;
+    opacity: 0; transition: opacity .7s ease;
+    pointer-events: none; z-index: 5;
+  }
+  #resume.vu { opacity: 1; }
+</style>
+</head>
+<body>
+<canvas id="monde"></canvas>
+<div id="resume"></div>
+<script>
+(function () {
+  "use strict";
+
+  /* ==================================================================
+     FOURMILIÈRE — colonie souterraine procédurale et persistante.
+
+     Le monde vit en temps réel quand la page est ouverte, et le temps
+     écoulé depuis la dernière sauvegarde est rejoué en accéléré au
+     chargement (plafond 7 jours). Tout l'état tient dans un objet
+     sérialisable : graine, galeries (segments), salles, couvées,
+     fourmis, stock, jour de colonie.
+     ================================================================== */
+
+  /* ------------------------------------------------ géométrie écran */
+  var L = 240, H = 120;          // résolution interne (agrandie en CSS)
+  var CIEL_H = 23;               // hauteur du ciel
+  var SOL = 23;                  // ligne d'herbe (le sol)
+  var TERRE_Y = 27;              // première ligne de terre pleine
+  var MAX_DESSIN = 120;          // fourmis dessinées au plus
+  var MAX_SEG = 900;             // segments de galerie au plus
+  var MAX_SALLE = 40;
+  var MAX_MIETTES = 14;
+  var PLAFOND_ABS = 7 * 86400;   // 7 jours rejoués au maximum
+  var PAS_ABS = 90;              // pas du rejeu (secondes simulées)
+
+  /* ------------------------------------------------ équilibre écologique
+     Chiffres par JOUR RÉEL. Une fourmi mange CONSO_JOUR unités par jour ;
+     le sol produit CHUTE_MIN miettes par minute, chacune valant
+     VALEUR_MIETTE unités. L'équilibre naturel tombe vers 60 fourmis au
+     printemps, ~30 en hiver : la population suit les saisons, lentement. */
+  var CONSO_JOUR = 8;            // unités mangées par fourmi et par jour
+  var VALEUR_MIETTE = 0.20;      // unités de nourriture par miette
+  var CHUTE_MIN = 1.5;           // miettes déposées par minute (saison 1.0)
+  var TRAJET = 40;               // secondes pour un aller-retour de récolte
+  var N_SURFACE = 3;             // fourmis visibles en surface au plus
+  var PRIX_OEUF = 4;             // unités prélevées par oeuf pondu
+  var MATURITE = 6 * 3600;       // oeuf -> ouvrière (s), couvain bien visible
+  var DUREE_VIE = 6 * 86400;     // longévité d'une adulte (s)
+  var PONTE_MIN = 40 * 60;       // intervalle de ponte de la reine (s)
+  var CREUSE_LENT = 110 * 60;    // creusement quand la colonie est à l'aise
+  var CREUSE_VITE = 28 * 60;     // creusement sous pression démographique
+  var POP_MAX = 400;
+
+  var SAISONS = [
+    { nom: "printemps", chute: 1.00, conso: 1.00 },
+    { nom: "été",       chute: 0.85, conso: 1.05 },
+    { nom: "automne",   chute: 0.70, conso: 1.00 },
+    { nom: "hiver",     chute: 0.60, conso: 1.25 }
+  ];
+
+  /* ------------------------------------------------ couleurs */
+  var C = {
+    tunnel:   "#c9a97a",
+    tunnelF:  "#a98a60",   // bas des galeries
+    tunnelH:  "#ddc79b",   // haut des galeries
+    terre0:   "#6b4a26",
+    terre1:   "#543a1e",
+    terre2:   "#2b1d12",
+    sol:      "#4a3218",
+    herbe:    "#5f7a35",
+    noir:     "#17100c",
+    roux:     "#7a4a24",
+    roux2:    "#a06331",
+    miette:   "#e8d8a8",
+    miette2:  "#b9a578",
+    hud:      "#ecdfc2",
+    hud2:     "#8b7550"
+  };
+
+  /* ================================================= outils */
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  function fini(v, d) { v = +v; return isFinite(v) ? v : d; }
+  function arr(v, d) { v = Math.round(+v); return isFinite(v) ? v : d; }
+
+  /* PRNG déterministe à état persisté (mulberry32) */
+  function Graine(etat) { this.s = (etat >>> 0) || 0x9e3779b9; }
+  Graine.prototype.r = function () {
+    this.s = (this.s + 0x6D2B79F5) | 0;
+    var t = this.s;
+    t = Math.imul(t ^ (t >>> 15), 1 | t);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  Graine.prototype.i = function (n) {
+    n = n | 0;
+    if (n <= 1) return 0;
+    var v = Math.floor(this.r() * n) % n;
+    return v < 0 ? 0 : v;
+  };
+
+  /* ================================================= état */
+  var S = null;            // état persisté (plain object)
+  var fourmis = [];        // fourmis vivantes (objets runtime)
+  var miettes = [];        // miettes posées en surface
+  var noeuds = [];         // graphe : noeuds {x,y,adj:[{n,s}]}
+  var cartes = {};         // "x,y" -> index de noeud
+  var vus = {};            // clés de segments déjà creusés
+  var noeudEntree = 0;
+  var mondeC = null, mondeX = null;   // terrain baké (terre + galeries)
+  var cielC = null, cielX = null;     // ciel baké
+  var cielCle = -1;
+  var sp = {};                        // sprites
+  var dernierTick = 0;
+
+  function preparerEcran() {
+    if (ctxDessin) return true;
+    cv = document.getElementById("monde");
+    if (!cv || !cv.getContext) return false;
+    cv.width = L; cv.height = H;
+    ctxDessin = cv.getContext("2d");
+    try { ctxDessin.imageSmoothingEnabled = false; } catch (e) {}
+    return true;
+  }
+
+  /* ================================================= graphe de galeries */
+  function viderGraphe() {
+    noeuds = []; cartes = {}; vus = {};
+  }
+
+  function noeud(x, y) {
+    x = Math.round(x); y = Math.round(y);
+    var k = x + "," + y, i = cartes[k];
+    if (i === undefined) {
+      i = noeuds.length;
+      noeuds.push({ x: x, y: y, adj: [] });
+      cartes[k] = i;
+    }
+    return i;
+  }
+
+  function noeudProche(x, y, rayon) {
+    var best = -1, d2 = rayon * rayon;
+    for (var i = 0; i < noeuds.length; i++) {
+      var dx = noeuds[i].x - x, dy = noeuds[i].y - y;
+      var d = dx * dx + dy * dy;
+      if (d <= d2) { d2 = d; best = i; }
+    }
+    return best;
+  }
+
+  /* ajoute un segment ; renvoie son index ou -1 (doublon / hors limites) */
+  function ajouterSegment(ax, ay, bx, by, r) {
+    if (!S || S.segs.length >= MAX_SEG) return -1;
+    ax = Math.round(ax); ay = Math.round(ay);
+    bx = Math.round(bx); by = Math.round(by);
+    if (ax === bx && ay === by) return -1;
+    if (Math.min(ax, bx) < 5 || Math.max(ax, bx) > L - 6) return -1;
+    if (Math.min(ay, by) < SOL + 2 || Math.max(ay, by) > H - 5) return -1;
+    var k1 = ax + "," + ay + "," + bx + "," + by;
+    var k2 = bx + "," + by + "," + ax + "," + ay;
+    if (vus[k1] || vus[k2]) return -1;
+    var ia = noeud(ax, ay), ib = noeud(bx, by);
+    if (ia === ib) return -1;
+    var idx = S.segs.length;
+    S.segs.push([ax, ay, bx, by, r || 2]);
+    vus[k1] = 1; vus[k2] = 1;
+    noeuds[ia].adj.push({ n: ib, s: idx });
+    noeuds[ib].adj.push({ n: ia, s: idx });
+    return idx;
+  }
+
+  function construireGraphe() {
+    viderGraphe();
+    for (var i = 0; i < S.segs.length; i++) {
+      var s = S.segs[i];
+      var ia = noeud(s[0], s[1]), ib = noeud(s[2], s[3]);
+      if (ia === ib) continue;
+      vus[s[0] + "," + s[1] + "," + s[2] + "," + s[3]] = 1;
+      noeuds[ia].adj.push({ n: ib, s: i });
+      noeuds[ib].adj.push({ n: ia, s: i });
+    }
+    noeudEntree = trouverEntree();
+  }
+
+  function trouverEntree() {
+    var best = 0, bd = 1e9;
+    for (var i = 0; i < noeuds.length; i++) {
+      var n = noeuds[i];
+      var d = Math.abs(n.x - S.entree) * 2 + Math.abs(n.y - SOL);
+      if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+  }
+
+  /* ================================================= dessin du terrain */
+  function tamponLigne(c, ax, ay, bx, by, r) {
+    var dx = bx - ax, dy = by - ay;
+    var horiz = Math.abs(dx) >= Math.abs(dy);
+    var n = Math.max(Math.abs(dx), Math.abs(dy));
+    var k, t, x, y;
+    c.fillStyle = C.tunnel;
+    for (k = 0; k <= n; k++) {
+      t = n ? k / n : 0;
+      x = Math.round(ax + dx * t); y = Math.round(ay + dy * t);
+      if (horiz) c.fillRect(x, y - r, 1, 2 * r + 1);
+      else c.fillRect(x - r, y, 2 * r + 1, 1);
+    }
+    for (k = 0; k <= n; k++) {
+      t = n ? k / n : 0;
+      x = Math.round(ax + dx * t); y = Math.round(ay + dy * t);
+      if (horiz) {
+        c.fillStyle = C.tunnelF; c.fillRect(x, y + r, 1, 1);
+        c.fillStyle = C.tunnelH; c.fillRect(x, y - r, 1, 1);
+      } else {
+        c.fillStyle = C.tunnelF;
+        c.fillRect(x - r, y, 1, 1);
+        c.fillStyle = C.tunnelH;
+        c.fillRect(x + r, y, 1, 1);
+      }
+    }
+  }
+
+  function tamponSalle(c, x, y, rx, ry) {
+    for (var py = y - ry; py <= y + ry; py++) {
+      var dy = (py - y) / (ry || 1);
+      var w = rx * Math.sqrt(Math.max(0, 1 - dy * dy));
+      if (w < 0.6) continue;
+      var x0 = Math.round(x - w), x1 = Math.round(x + w);
+      c.fillStyle = C.tunnel;
+      c.fillRect(x0, py, Math.max(1, x1 - x0), 1);
+      if (py >= y + ry - 1) {
+        c.fillStyle = C.tunnelF;
+        c.fillRect(x0, py, Math.max(1, x1 - x0), 1);
+      } else if (py <= y - ry + 1) {
+        c.fillStyle = C.tunnelH;
+        c.fillRect(x0, py, Math.max(1, x1 - x0), 1);
+      }
+    }
+  }
+
+  function bakeMonde() {
+    mondeC = document.createElement("canvas");
+    mondeC.width = L; mondeC.height = H;
+    mondeX = mondeC.getContext("2d");
+    if (mondeX && "imageSmoothingEnabled" in mondeX) mondeX.imageSmoothingEnabled = false;
+    var c = mondeX, g = S.g, i, x, y;
+
+    /* terre : dégradé + grain */
+    var grad = c.createLinearGradient(0, TERRE_Y, 0, H);
+    grad.addColorStop(0, C.terre0);
+    grad.addColorStop(0.34, C.terre1);
+    grad.addColorStop(1, C.terre2);
+    c.fillStyle = grad;
+    c.fillRect(0, TERRE_Y, L, H - TERRE_Y);
+
+    /* grain de terre : touches très peu contrastées, lisibles en pixel art */
+    for (i = 0; i < 760; i++) {
+      x = g.i(L); y = TERRE_Y + g.i(H - TERRE_Y);
+      c.fillStyle = g.r() < 0.5 ? "rgba(255,232,196,0.055)" : "rgba(0,0,0,0.085)";
+      c.fillRect(x, y, 1, 1);
+    }
+    /* petits cailloux */
+    for (i = 0; i < 46; i++) {
+      x = g.i(L - 3); y = TERRE_Y + 3 + g.i(H - TERRE_Y - 4);
+      c.fillStyle = "rgba(0,0,0,0.16)";
+      c.fillRect(x, y, 2, 1);
+      c.fillStyle = "rgba(255,232,196,0.10)";
+      c.fillRect(x, y - 1, 1, 1);
+    }
+
+    /* sol : herbe puis bande de terre */
+    c.fillStyle = C.sol;
+    c.fillRect(0, SOL + 1, L, TERRE_Y - SOL - 1);
+    c.fillStyle = C.herbe;
+    c.fillRect(0, SOL, L, 1);
+
+    /* brins d'herbe */
+    c.fillStyle = "#4d6a2b";
+    c.fillRect(0, SOL - 1, L, 1);
+    var bx = 0;
+    while (bx < L - 1) {
+      bx += 1 + g.i(4);
+      var h = 1 + g.i(6);
+      c.fillStyle = g.r() < 0.45 ? C.herbe : (g.r() < 0.5 ? "#4d6a2b" : "#6d8a3c");
+      c.fillRect(bx, SOL - h, 1, h);
+      if (g.r() < 0.4) {
+        c.fillStyle = "#4d6a2b";
+        c.fillRect(bx + 1, SOL - 1 - g.i(2), 1, 1);
+      }
+    }
+
+    /* le monde déjà creusé */
+    for (i = 0; i < S.segs.length; i++) {
+      var s = S.segs[i];
+      tamponLigne(c, s[0], s[1], s[2], s[3], s[4]);
+    }
+    for (i = 0; i < S.salles.length; i++) {
+      var sl = S.salles[i];
+      tamponSalle(c, sl[0], sl[1], sl[3], sl[4]);
+    }
+    /* l'entrée : la galerie recoupe le sol, on remblaie autour et on
+       laisse un petit trou sombre de deux pixels, avec ses monticules */
+    c.fillStyle = C.sol;
+    c.fillRect(S.entree - 5, SOL + 1, 4, TERRE_Y - SOL - 1);
+    c.fillRect(S.entree + 2, SOL + 1, 4, TERRE_Y - SOL - 1);
+    c.fillStyle = C.herbe;
+    c.fillRect(S.entree - 2, SOL, 2, 1);
+    c.fillRect(S.entree + 1, SOL, 1, 1);
+    c.fillStyle = "#2b1d12";
+    c.fillRect(S.entree - 1, SOL, 2, TERRE_Y - SOL);
+    c.fillStyle = "#3d2a17";
+    c.fillRect(S.entree - 1, TERRE_Y - 1, 2, 1);
+    c.fillStyle = "#6b4a26";
+    c.fillRect(S.entree - 4, SOL - 1, 3, 1);
+    c.fillRect(S.entree + 1, SOL - 1, 3, 1);
+  }
+
+  /* ================================================= sprites */
+  function tuile(l, h) {
+    var c = document.createElement("canvas");
+    c.width = l; c.height = h;
+    return c;
+  }
+
+  function spriteFourmi(role, sens) {
+    var l = role ? 7 : 5, h = role ? 4 : 3;
+    var c = tuile(l, h), g = c.getContext("2d");
+    function pt(x, y, w, hh, col) {
+      g.fillStyle = col;
+      g.fillRect(sens > 0 ? x : l - x - w, y, w, hh);
+    }
+    if (!role) {
+      pt(0, 1, 2, 1, C.roux);      /* abdomen */
+      pt(0, 1, 1, 1, C.roux2);
+      pt(1, 0, 1, 1, C.roux2);     /* reflet roux */
+      pt(2, 1, 2, 1, C.noir);      /* thorax */
+      pt(4, 1, 1, 1, "#0d0906");   /* tête */
+      pt(2, 2, 1, 1, "#2a1a10");   /* pattes */
+      pt(3, 2, 1, 1, "#2a1a10");
+    } else {
+      pt(0, 1, 3, 2, C.roux);
+      pt(0, 1, 2, 1, C.roux2);
+      pt(3, 1, 2, 1, C.noir);
+      pt(5, 0, 2, 3, "#0d0906");   /* grosse tête de soldat */
+      pt(3, 2, 1, 1, "#2a1a10");
+      pt(4, 3, 1, 1, "#2a1a10");
+    }
+    return c;
+  }
+
+  function spriteReine(sens) {
+    var l = 11, h = 6;
+    var c = tuile(l, h), g = c.getContext("2d");
+    function pt(x, y, w, hh, col) {
+      g.fillStyle = col;
+      g.fillRect(sens > 0 ? x : l - x - w, y, w, hh);
+    }
+    pt(0, 2, 5, 3, C.roux);          /* gros abdomen */
+    pt(0, 2, 4, 1, C.roux2);
+    pt(1, 1, 2, 1, C.roux2);
+    pt(5, 2, 3, 2, C.noir);          /* thorax */
+    pt(8, 1, 3, 3, "#0d0906");       /* tête */
+    pt(5, 4, 1, 1, "#2a1a10");
+    pt(6, 5, 1, 1, "#2a1a10");
+    pt(7, 4, 1, 1, "#2a1a10");
+    return c;
+  }
+
+  var ORDRE = "0123456789JX:";
+
+  function bakeSprites() {
+    sp.ouv = [spriteFourmi(0, 1), spriteFourmi(0, -1)];
+    sp.sol = [spriteFourmi(1, 1), spriteFourmi(1, -1)];
+    sp.reine = [spriteReine(1), spriteReine(-1)];
+
+    /* oeufs, larves et miettes : clair dessus, ombre marquée dessous,
+       sinon ils disparaissent sur le beige clair des galeries */
+    sp.oeuf = tuile(3, 2);
+    var g = sp.oeuf.getContext("2d");
+    g.fillStyle = "#f7eed4"; g.fillRect(0, 0, 3, 1);
+    g.fillStyle = "#a1834f"; g.fillRect(0, 1, 3, 1);
+
+    sp.larve = tuile(4, 2);
+    g = sp.larve.getContext("2d");
+    g.fillStyle = "#f2e6c6"; g.fillRect(0, 0, 4, 1);
+    g.fillStyle = "#a1834f"; g.fillRect(0, 1, 4, 1);
+    g.fillStyle = "#6b4a26"; g.fillRect(3, 0, 1, 1);
+
+    sp.miette = tuile(2, 2);
+    g = sp.miette.getContext("2d");
+    g.fillStyle = "#f7eed4"; g.fillRect(0, 0, 2, 1);
+    g.fillStyle = "#9c7c48"; g.fillRect(0, 1, 2, 1);
+
+    sp.miette2 = tuile(3, 2);
+    g = sp.miette2.getContext("2d");
+    g.fillStyle = "#f7eed4"; g.fillRect(0, 0, 3, 1);
+    g.fillStyle = "#9c7c48"; g.fillRect(0, 1, 3, 1);
+
+    sp.icone = tuile(3, 3);
+    g = sp.icone.getContext("2d");
+    g.fillStyle = C.miette; g.fillRect(0, 0, 3, 3);
+    g.fillStyle = C.miette2; g.fillRect(0, 2, 3, 1);
+    g.fillStyle = "rgba(0,0,0,0)"; g.clearRect(2, 0, 1, 1);
+    g.fillStyle = "#7a6a44"; g.fillRect(2, 0, 1, 1);
+
+    sp.ant = tuile(5, 3);
+    g = sp.ant.getContext("2d");
+    g.fillStyle = C.hud; g.fillRect(1, 0, 3, 3);
+    g.fillStyle = "#8a5527"; g.fillRect(1, 1, 2, 1);
+    g.fillStyle = C.hud; g.fillRect(4, 1, 1, 1);
+
+    /* police 3x5 */
+    var n = ORDRE.length;
+    sp.police = tuile(n * 4, 5);
+    g = sp.police.getContext("2d");
+    var GLY = {
+      "0": ["###", "#.#", "#.#", "#.#", "###"],
+      "1": [".#.", "##.", ".#.", ".#.", "###"],
+      "2": ["###", "..#", "###", "#..", "###"],
+      "3": ["###", "..#", "###", "..#", "###"],
+      "4": ["#.#", "#.#", "###", "..#", "..#"],
+      "5": ["###", "#..", "###", "..#", "###"],
+      "6": ["###", "#..", "###", "#.#", "###"],
+      "7": ["###", "..#", "..#", "..#", "..#"],
+      "8": ["###", "#.#", "###", "#.#", "###"],
+      "9": ["###", "#.#", "###", "..#", "..#"],
+      "J": ["###", "..#", "..#", "#.#", "###"],
+      "X": ["#.#", "#.#", ".#.", "#.#", "#.#"],
+      ":": ["...", ".#.", "...", ".#.", "..."]
+    };
+    g.fillStyle = C.hud;
+    for (var i = 0; i < n; i++) {
+      var d = GLY[ORDRE.charAt(i)];
+      if (!d) continue;
+      for (var y = 0; y < 5; y++) {
+        for (var x = 0; x < 3; x++) {
+          if (d[y].charAt(x) === "#") g.fillRect(i * 4 + x, y, 1, 1);
+        }
+      }
+    }
+  }
+
+  /* ================================================= monde neuf */
+  function ajouterSalle(x, y, type) {
+    if (!S || S.salles.length >= MAX_SALLE) return -1;
+    for (var i = 0; i < S.salles.length; i++) {
+      var s = S.salles[i];
+      var dx = s[0] - x, dy = s[1] - y;
+      if (dx * dx + dy * dy < 17 * 17) return -1;
+    }
+    var rx = 9 + S.g.i(5), ry = 5 + S.g.i(3);
+    S.salles.push([Math.round(x), Math.round(y), type, rx, ry]);
+    return S.salles.length - 1;
+  }
+
+  function typeSalle() {
+    var st = 0, cv = 0;
+    for (var i = 0; i < S.salles.length; i++) {
+      if (S.salles[i][2] === 1) st++;
+      else if (S.salles[i][2] === 2) cv++;
+    }
+    return st <= cv ? 1 : 2;
+  }
+
+  function traceGalerie(pts) {
+    for (var i = 1; i < pts.length; i++) {
+      ajouterSegment(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1], 2);
+    }
+  }
+
+  function mondeInitial(graine) {
+    S = {
+      v: 1,
+      graine: graine >>> 0,
+      alea: (graine * 2654435761) >>> 0,
+      t0: 0, t: 0, jour: 1,
+      entree: 120,
+      pop: 0, stock: 34,
+      naissances: 0, recoltes: 0, creusees: 0,
+      ponteT: 0, creuseT: 0, chute: 0, recolte: 0, mortAcc: 0,
+      segs: [], salles: [], couvees: [], miettesX: []
+    };
+    S.g = new Graine(S.alea);
+    viderGraphe();
+
+    var ex = S.entree = 104 + S.g.i(32);
+    var f = SOL;
+    /* puits d'entrée : descend en zigzaguant, comme creusé à la main */
+    traceGalerie([[ex, f], [ex + 2, f + 9], [ex - 3, f + 17], [ex + 1, f + 26], [ex - 2, f + 34]]);
+    /* chambre à couvain, à gauche */
+    traceGalerie([[ex - 3, f + 17], [ex - 12, f + 13], [ex - 21, f + 15]]);
+    ajouterSalle(ex - 21, f + 15, 2);
+    /* galerie et salle de stockage, à droite */
+    traceGalerie([[ex + 1, f + 26], [ex + 12, f + 30], [ex + 23, f + 29]]);
+    ajouterSalle(ex + 23, f + 29, 1);
+    /* descente vers la salle royale, tout en bas */
+    traceGalerie([[ex - 2, f + 34], [ex - 8, f + 43], [ex - 5, f + 52]]);
+    ajouterSalle(ex - 5, f + 52, 0);
+    /* amorces déjà creusées */
+    traceGalerie([[ex - 5, f + 52], [ex + 6, f + 57]]);
+    traceGalerie([[ex + 23, f + 29], [ex + 30, f + 21]]);
+
+    miettes = [];
+    for (var mi = 0; mi < S.miettesX.length; mi++) miettes.push({ x: S.miettesX[mi], hop: 0 });
+    S.pop = 18 + S.g.i(8);
+    S.creuseT = 2400;       /* la première galerie arrive assez vite */
+    S.miettesX = [ex - 30, ex + 14, ex + 34];
+
+    construireGraphe();
+    fourmis = [];
+    repeupler();
+    /* âges étalés pour une colonie déjà installée */
+    for (var i = 0; i < fourmis.length; i++) rattacher(fourmis[i]);
+    return S;
+  }
+
+  /* ================================================= économie */
+  function couvain() {
+    var n = 0;
+    for (var i = 0; i < S.couvees.length; i++) n += S.couvees[i][1];
+    return n;
+  }
+
+  function capacite() {
+    var s = 0;
+    for (var i = 0; i < S.salles.length; i++) if (S.salles[i][2] !== 0) s++;
+    return 16 + 7 * s + 0.55 * S.segs.length;
+  }
+
+  function stockMax() {
+    var s = 0;
+    for (var i = 0; i < S.salles.length; i++) if (S.salles[i][2] === 1) s++;
+    return 56 + 16 * Math.max(1, s);
+  }
+
+  function saison() {
+    var k = (Math.max(1, S.jour) - 1) % SAISONS.length;
+    return SAISONS[k];
+  }
+
+  function tomberMiette() {
+    if (miettes.length >= MAX_MIETTES) return;
+    var x = 8 + S.g.i(L - 16);
+    miettes.push({ x: x, hop: 0 });
+  }
+
+  function retirerMiette(i) {
+    if (i < 0 || i >= miettes.length) return null;
+    var m = miettes[i];
+    miettes.splice(i, 1);
+    return m;
+  }
+
+  function pondre(n) {
+    if (n <= 0) return 0;
+    n = Math.min(n, 6);
+    S.couvees.push([Math.round(S.t + MATURITE), n]);
+    if (S.couvees.length > 40) S.couvees.shift();
+    return n;
+  }
+
+  function naitre(n) {
+    n = Math.max(0, Math.round(fini(n, 0)));
+    if (!n) return;
+    S.pop = Math.min(POP_MAX, S.pop + n);
+    S.naissances += n;
+  }
+
+  /* une étape d'économie ; agrege = pas de fourmis visibles (absence) */
+  function economie(dt, agrege) {
+    dt = fini(dt, 0);
+    if (dt <= 0 || !S) return;
+
+    S.t += dt;
+    var j = 1 + Math.floor((S.t - S.t0) / 86400);
+    if (j !== S.jour) S.jour = j;
+    var sa = saison();
+    var ter = 1 + Math.min(0.35, S.segs.length * 0.0012);
+
+    /* --- chute des miettes */
+    S.chute += CHUTE_MIN * sa.chute * ter * dt / 60;
+    var garde = 0;
+    while (S.chute >= 1 && garde++ < 40) {
+      if (miettes.length < MAX_MIETTES) { S.chute -= 1; tomberMiette(); }
+      else { S.chute = Math.min(S.chute, 2); break; }
+    }
+    if (S.chute > 4) S.chute = 4;
+
+    /* --- récolte agrégée (uniquement pendant l'absence) */
+    if (agrege && miettes.length > 0) {
+      var dispo = 1 - S.stock / stockMax();
+      if (dispo > 0.02) {
+        S.recolte += (N_SURFACE / TRAJET) * Math.min(1, dispo * 1.8) * dt;
+        var g2 = 0;
+        while (S.recolte >= 1 && miettes.length > 0 && g2++ < 40) {
+          S.recolte -= 1;
+          retirerMiette(S.g.i(miettes.length));
+          S.stock += VALEUR_MIETTE * 4;
+          S.recoltes++;
+        }
+        if (S.recolte > 3) S.recolte = 3;
+      } else {
+        S.recolte = 0;
+      }
+    }
+
+    /* --- consommation */
+    S.stock = Math.max(0, S.stock - CONSO_JOUR * sa.conso * S.pop * dt / 86400);
+
+    /* --- ponte : la reine pond au rythme de la réserve (jamais de ponte
+       quand le grenier est vide, ponte maximale quand il est plein) */
+    var reserve = S.stock / Math.max(1, CONSO_JOUR * S.pop);   /* jours de vivres */
+    var fp = clamp((reserve - 0.10) / 0.20, 0, 1);
+    S.ponteT += dt * fp;
+    var gardeP = 0;
+    while (S.ponteT >= PONTE_MIN && gardeP++ < 8) {
+      S.ponteT -= PONTE_MIN;
+      if (S.stock >= PRIX_OEUF && S.pop + couvain() < capacite() && S.pop < POP_MAX) {
+        S.stock -= PRIX_OEUF;
+        pondre(1 + (S.g.r() < 0.22 ? 1 : 0));
+      }
+    }
+    if (S.ponteT > PONTE_MIN * 2) S.ponteT = PONTE_MIN;
+
+    /* --- éclosions */
+    for (var i = S.couvees.length - 1; i >= 0; i--) {
+      if (S.couvees[i][0] <= S.t) {
+        var n = S.couvees[i][1];
+        S.couvees.splice(i, 1);
+        naitre(n);
+      }
+    }
+
+    /* --- âge et mort de vieillesse (jamais brutale) */
+    for (var k = fourmis.length - 1; k >= 0; k--) {
+      var f = fourmis[k];
+      f.age += dt;
+      if (f.age > f.vie) {
+        fourmis.splice(k, 1);
+        S.pop = Math.max(1, S.pop - 1);
+      }
+    }
+    var invisibles = Math.max(0, S.pop - fourmis.length);
+    if (invisibles > 0) {
+      S.mortAcc += invisibles * dt / (DUREE_VIE * 0.9);
+      var gardeM = 0;
+      while (S.mortAcc >= 1 && S.pop > fourmis.length && gardeM++ < 50) {
+        S.mortAcc -= 1;
+        S.pop = Math.max(1, S.pop - 1);
+      }
+      if (S.mortAcc > 4) S.mortAcc = 4;
+    }
+
+    /* --- creusement */
+    var pres = (S.pop + couvain()) / Math.max(8, capacite());
+    var iv = CREUSE_LENT + (CREUSE_VITE - CREUSE_LENT) *
+             clamp((pres - 0.35) / 0.55, 0, 1);
+    var boost = (S.boost && S.boost > S.t) ? 1.6 : 1;
+    S.creuseT += dt * boost;
+    var gardeC = 0;
+    while (S.creuseT >= iv && gardeC++ < 6) {
+      S.creuseT -= iv;
+      creuser();
+    }
+    if (S.creuseT > iv * 2) S.creuseT = iv;
+  }
+
+  /* une galerie = 1 à 3 segments enchaînés, parfois terminée par une salle */
+  function choisirDepart() {
+    if (!noeuds.length) return -1;
+    var best = -1, bnote = -1;
+    for (var k = 0; k < 3; k++) {
+      var i = S.g.i(noeuds.length);
+      var note = 3 - Math.min(3, noeuds[i].adj.length) + noeuds[i].y / 120;
+      if (note > bnote) { bnote = note; best = i; }
+    }
+    return best;
+  }
+
+  function angleGalerie() {
+    var r = S.g.r();
+    if (r < 0.52) return Math.PI / 2 + (S.g.r() - 0.5) * 0.9;          // vers le bas
+    if (r < 0.86) return (S.g.r() < 0.5 ? 0 : Math.PI) + (S.g.r() - 0.5) * 0.6; // latéral
+    return -Math.PI / 2 + (S.g.r() - 0.5) * 1.6;                        // vers le haut
+  }
+
+  function creuser() {
+    if (!S || S.segs.length >= MAX_SEG) return;
+    var dep = choisirDepart();
+    if (dep < 0) return;
+    var x = noeuds[dep].x, y = noeuds[dep].y;
+    var n = 1 + (S.g.r() < 0.45 ? 1 : 0) + (S.g.r() < 0.15 ? 1 : 0);
+    var ok = 0, essais = 0;
+    while (n > 0 && essais < 12) {
+      essais++;
+      var a = angleGalerie();
+      var lg = 8 + S.g.i(13);
+      var nx = x + Math.cos(a) * lg;
+      var ny = y + Math.sin(a) * lg;
+      if (Math.min(nx, x) < 6 || Math.max(nx, x) > L - 7) { n--; continue; }
+      if (Math.min(ny, y) < TERRE_Y + 3 || Math.max(ny, y) > H - 6) { n--; continue; }
+      var idx = ajouterSegment(x, y, nx, ny, 2);
+      if (idx < 0) { n--; continue; }
+      if (mondeX) tamponLigne(mondeX, x, y, S.segs[idx][2], S.segs[idx][3], 2);
+      x = S.segs[idx][2]; y = S.segs[idx][3];
+      ok++; n--;
+      /* raccord à une galerie voisine : la boucle est bouclée */
+      var v = noeudProche(x, y, 7);
+      if (v >= 0 && noeuds[v].x === Math.round(x) && noeuds[v].y === Math.round(y)) {
+        /* déjà sur ce noeud */
+      } else if (v >= 0) {
+        var nv = noeuds[v];
+        if (ajouterSegment(x, y, nv.x, nv.y, 2) >= 0) {
+          if (mondeX) tamponLigne(mondeX, x, y, nv.x, nv.y, 2);
+          ok++;
+        }
+      }
+    }
+    if (!ok) return;
+    S.creusees++;
+    if (S.salles.length < MAX_SALLE && S.g.r() < 0.2) {
+      var t = typeSalle();
+      var si = ajouterSalle(x, y, t);
+      if (si >= 0) {
+        var sl = S.salles[si];
+        if (mondeX) tamponSalle(mondeX, sl[0], sl[1], sl[3], sl[4]);
+        /* la salle doit être atteignable : on garde le segment qui y mène */
+      }
+    }
+  }
+
+  /* ================================================= fourmis */
+  function noeudSalle(t) {
+    var choix = [];
+    for (var i = 0; i < S.salles.length; i++) {
+      if (t === undefined || S.salles[i][2] === t) choix.push(i);
+    }
+    if (!choix.length) {
+      for (var j = 0; j < S.salles.length; j++) choix.push(j);
+    }
+    if (!choix.length) return noeudEntree;
+    var si = choix[S.g.i(choix.length)];
+    var sl = S.salles[si];
+    var n = noeudProche(sl[0], sl[1], 8);
+    return n >= 0 ? n : noeudEntree;
+  }
+
+  function choisirBut(f) {
+    if (!noeuds.length) return 0;
+    var r = S.g.r();
+    if (f.role === 0 && r < 0.34 && nbSurface() < N_SURFACE) return noeudEntree;
+    if (r < 0.62) return noeudSalle(2);
+    if (r < 0.82) return noeudSalle(1);
+    if (r < 0.92) return noeudSalle(0);
+    return S.g.i(noeuds.length);
+  }
+
+  function rattacherNoeud(f, n) {
+    if (n < 0 || n >= noeuds.length) { f.mode = 1; return; }
+    var adj = noeuds[n].adj;
+    if (!adj.length) { f.mode = 1; return; }
+    var a = adj[S.g.i(adj.length)];
+    var s = S.segs[a.s];
+    if (!s) { f.mode = 1; return; }
+    f.seg = a.s;
+    var surA = (s[0] === noeuds[n].x && s[1] === noeuds[n].y);
+    f.dir = surA ? 1 : -1;
+    f.u = surA ? 0 : 1;
+    f.mode = 0;
+    f.but = choisirBut(f);
+  }
+
+  function rattacher(f) {
+    if (!S.segs.length) { f.mode = 1; return; }
+    var best = -1, bd = 1e18, bu = 0;
+    for (var i = 0; i < S.segs.length; i++) {
+      var s = S.segs[i];
+      var dx = s[2] - s[0], dy = s[3] - s[1];
+      var l2 = dx * dx + dy * dy || 1;
+      var u = clamp(((f.x - s[0]) * dx + (f.y - s[1]) * dy) / l2, 0, 1);
+      var px = s[0] + dx * u, py = s[1] + dy * u;
+      var d = (px - f.x) * (px - f.x) + (py - f.y) * (py - f.y);
+      if (d < bd) { bd = d; best = i; bu = u; }
+    }
+    if (best < 0) { f.mode = 1; return; }
+    f.seg = best;
+    f.u = clamp(bu, 0.001, 0.999);
+    f.mode = 0;
+    f.dir = S.g.r() < 0.5 ? 1 : -1;
+    f.but = choisirBut(f);
+  }
+
+  function creerFourmi() {
+    var f = {
+      x: 0, y: 0, role: 0, age: 0, vie: 0,
+      seg: -1, u: 0, dir: 1, mode: 0, vit: 0,
+      but: 0, repos: 0, porte: 0, cible: null
+    };
+    f.role = (S.g.r() < 0.12 && S.pop > 24) ? 1 : 0;
+    f.age = S.g.r() * 86400 * 1.6;
+    f.vie = DUREE_VIE * (0.78 + 0.44 * S.g.r());
+    f.vit = 8 + S.g.r() * 7;
+    rattacherNoeud(f, noeudSalle(S.g.r() < 0.6 ? 2 : undefined));
+    positionner(f);
+    return f;
+  }
+
+  function repeupler() {
+    if (!S) return;
+    var cible = Math.min(MAX_DESSIN, Math.max(0, Math.round(fini(S.pop, 0))));
+    var g = 0;
+    while (fourmis.length > cible && g++ < 200) fourmis.pop();
+    g = 0;
+    while (fourmis.length < cible && g++ < 200) {
+      if (!S.segs.length) break;
+      fourmis.push(creerFourmi());
+    }
+  }
+
+  function nbSurface() {
+    var n = 0;
+    for (var i = 0; i < fourmis.length; i++) if (fourmis[i].mode === 1) n++;
+    return n;
+  }
+
+  function positionner(f) {
+    var s = S.segs[f.seg];
+    if (!s) return;
+    f.x = s[0] + (s[2] - s[0]) * f.u;
+    f.y = s[1] + (s[3] - s[1]) * f.u;
+  }
+
+  function mietteProche(x) {
+    var best = null, bd = 1e9;
+    for (var i = 0; i < miettes.length; i++) {
+      var d = Math.abs(miettes[i].x - x);
+      if (d < bd) { bd = d; best = miettes[i]; }
+    }
+    return bd < 70 ? best : null;
+  }
+
+  function ramasser(f) {
+    if (!f.cible) return;
+    var i = miettes.indexOf(f.cible);
+    if (i < 0) { f.cible = null; return; }
+    retirerMiette(i);
+    S.stock = Math.min(stockMax() * 1.5, S.stock + VALEUR_MIETTE * 4);
+    S.recoltes++;
+    f.porte = 1;
+    f.cible = null;
+  }
+
+  function arriverNoeud(f, n) {
+    var adj = noeuds[n].adj;
+    if (!adj.length) { f.mode = 1; return; }
+    if (n === f.but) f.but = choisirBut(f);
+    if (f.but === noeudEntree && nbSurface() >= N_SURFACE) f.but = choisirBut(f);
+    if (n === noeudEntree && f.but === noeudEntree) {
+      /* sortie en surface */
+      if (nbSurface() < N_SURFACE) {
+        f.mode = 1;
+        f.porte = 0;
+        f.cible = null;
+        f.x = S.entree;
+        f.y = SOL;
+        return;
+      }
+      f.but = choisirBut(f);
+    }
+    var cible = noeuds[f.but] || noeuds[0];
+    var meilleur = null, bd = 1e18;
+    for (var i = 0; i < adj.length; i++) {
+      var a = adj[i], nd = noeuds[a.n];
+      if (!nd) continue;
+      var dx = nd.x - cible.x, dy = nd.y - cible.y;
+      var d = dx * dx + dy * dy;
+      if (a.s === f.seg) d *= 2.2;          /* évite le demi-tour */
+      d += S.g.r() * 260;                    /* un peu d'errance */
+      if (d < bd) { bd = d; meilleur = a; }
+    }
+    if (!meilleur) { f.dir = -f.dir; return; }
+    var s = S.segs[meilleur.s];
+    if (!s) { f.mode = 1; return; }
+    f.seg = meilleur.s;
+    f.dir = (s[0] === noeuds[n].x && s[1] === noeuds[n].y) ? 1 : -1;
+    f.u = f.dir > 0 ? 0 : 1;
+  }
+
+  function surface(f, dt) {
+    f.y = SOL;
+    if (f.repos > 0) { f.repos -= dt; return; }
+    if (f.porte) {
+      var d = S.entree - f.x;
+      if (Math.abs(d) < 1.6) {
+        f.porte = 0;
+        f.cible = null;
+        rattacherNoeud(f, noeudEntree);
+        f.mode = 0;
+        return;
+      }
+      f.dir = d > 0 ? 1 : -1;
+      f.x += f.dir * f.vit * dt;
+    } else {
+      if (f.cible && miettes.indexOf(f.cible) < 0) f.cible = null;
+      if (!f.cible) f.cible = mietteProche(f.x);
+      if (f.cible) {
+        var dx = f.cible.x - f.x;
+        if (Math.abs(dx) < 2) { ramasser(f); return; }
+        f.dir = dx > 0 ? 1 : -1;
+        f.x += f.dir * f.vit * dt;
+      } else {
+        if (f.x < S.entree - 30) f.dir = 1;
+        else if (f.x > S.entree + 30) f.dir = -1;
+        else if (S.g.r() < dt * 0.5) f.dir = -f.dir;
+        f.x += f.dir * f.vit * dt;
+        if (S.g.r() < dt * 0.08) f.repos = 0.6 + S.g.r() * 2;
+      }
+    }
+    f.x = clamp(f.x, 3, L - 4);
+  }
+
+  function bougerFourmis(dt) {
+    dt = fini(dt, 0);
+    if (dt <= 0 || !S) return;
+    var boost = (S.boost && S.boost > S.t) ? 1.35 : 1;
+    for (var i = 0; i < fourmis.length; i++) {
+      var f = fourmis[i];
+      if (!isFinite(f.x) || !isFinite(f.y)) { rattacher(f); positionner(f); }
+      if (f.repos > 0) { f.repos -= dt; continue; }
+      if (f.mode === 1) { surface(f, dt); continue; }
+      var s = S.segs[f.seg];
+      if (!s) { rattacher(f); positionner(f); continue; }
+      var dx = s[2] - s[0], dy = s[3] - s[1];
+      var lg = Math.sqrt(dx * dx + dy * dy) || 1;
+      f.u += f.dir * f.vit * boost * dt / lg;
+      var garde = 0;
+      while ((f.u > 1 || f.u < 0) && garde++ < 4) {
+        var depasse = f.u > 1 ? 1 : (f.u < 0 ? -1 : 0);
+        var n = depasse > 0 ? noeudDe(s[2], s[3]) : noeudDe(s[0], s[1]);
+        f.u = clamp(f.u, 0, 1);
+        if (n < 0) { rattacher(f); positionner(f); break; }
+        arriverNoeud(f, n);
+        if (f.mode === 1) break;
+        s = S.segs[f.seg];
+        if (!s) { rattacher(f); positionner(f); break; }
+        f.u = f.dir > 0 ? 0 : 1;
+        if ((f.u > 1 || f.u < 0)) break;
+        if (!(depasse > 0 && f.dir < 0) && !(depasse < 0 && f.dir > 0)) break;
+      }
+      if (f.mode === 1) { f.y = SOL; continue; }
+      positionner(f);
+      if (S.g.r() < dt * 0.06) f.repos = 0.4 + S.g.r() * 2.2;
+    }
+    /* animation des miettes */
+    for (var k = 0; k < miettes.length; k++) {
+      if (miettes[k].hop > 0) miettes[k].hop = Math.max(0, miettes[k].hop - dt);
+    }
+  }
+
+  function noeudDe(x, y) {
+    var i = cartes[Math.round(x) + "," + Math.round(y)];
+    return i === undefined ? -1 : i;
+  }
+
+  /* ================================================= ciel */
+  function couleursCiel(h) {
+    var P = [
+      [0, "#0d1030", "#241a3a"],
+      [5, "#151735", "#3d2440"],
+      [7, "#33507e", "#c08a5c"],
+      [9.5, "#4f86c6", "#a8cbe8"],
+      [13, "#5b93d1", "#b9d8ee"],
+      [17.5, "#456aa6", "#d99a5c"],
+      [19.5, "#2a2450", "#7a3f52"],
+      [22, "#101434", "#2a1c40"],
+      [24, "#0d1030", "#241a3a"]
+    ];
+    var i = 0;
+    while (i < P.length - 2 && h > P[i + 1][0]) i++;
+    var a = P[i], b = P[i + 1];
+    var t = clamp((h - a[0]) / Math.max(0.001, b[0] - a[0]), 0, 1);
+    return [melange(a[1], b[1], t), melange(a[2], b[2], t), a];
+  }
+
+  function hexRgb(h) {
+    return [parseInt(h.substr(1, 2), 16), parseInt(h.substr(3, 2), 16), parseInt(h.substr(5, 2), 16)];
+  }
+
+  function melange(a, b, t) {
+    var ca = hexRgb(a), cb = hexRgb(b);
+    var r = Math.round(ca[0] + (cb[0] - ca[0]) * t);
+    var v = Math.round(ca[1] + (cb[1] - ca[1]) * t);
+    var bl = Math.round(ca[2] + (cb[2] - ca[2]) * t);
+    return "rgb(" + r + "," + v + "," + bl + ")";
+  }
+
+  function heureLocale() {
+    var d = new Date();
+    return d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600;
+  }
+
+  function majCiel() {
+    var h = heureLocale();
+    var cle = Math.floor(h * 30);          /* rafraîchi toutes les 2 min */
+    if (cle === cielCle && cielC) return;
+    cielCle = cle;
+    if (!cielC) {
+      cielC = document.createElement("canvas");
+      cielC.width = L; cielC.height = CIEL_H;
+      cielX = cielC.getContext("2d");
+    }
+    var c = cielX;
+    var col = couleursCiel(h);
+    var grad = c.createLinearGradient(0, 0, 0, CIEL_H);
+    grad.addColorStop(0, col[0]);
+    grad.addColorStop(1, col[1]);
+    c.fillStyle = grad;
+    c.fillRect(0, 0, L, CIEL_H);
+    /* étoiles */
+    var nuit = nuitFacteur(h);
+    if (nuit > 0.12) {
+      c.fillStyle = "rgba(226,232,255," + (0.75 * nuit).toFixed(3) + ")";
+      for (var i = 0; i < 22; i++) {
+        var x = (i * 61 + 13) % L, y = (i * 29 + 5) % (CIEL_H - 6);
+        c.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  function nuitFacteur(h) {
+    if (h >= 20 || h < 5) return 1;
+    if (h >= 18) return (h - 18) / 2;
+    if (h < 7) return 1 - (h - 5) / 2;
+    return 0;
+  }
+
+  function astre() {
+    var ctx = ctxDessin, h = heureLocale();
+    var jour = h >= 6 && h <= 19.5;
+    var p = jour ? (h - 6) / 13.5 : ((h > 19.5 ? h - 19.5 : h + 4.5) / 10.5);
+    p = clamp(p, 0, 1);
+    var x = Math.round(10 + p * (L - 20));
+    var y = Math.round(15 - Math.sin(p * Math.PI) * 12);
+    if (jour) {
+      ctx.fillStyle = "#ffe9a8";
+      ctx.fillRect(x - 2, y - 1, 5, 3);
+      ctx.fillRect(x - 1, y - 2, 3, 5);
+      ctx.fillStyle = "#ffd166";
+      ctx.fillRect(x - 1, y - 1, 3, 3);
+    } else {
+      ctx.fillStyle = "#dfe6f0";
+      ctx.fillRect(x - 1, y - 2, 3, 5);
+      ctx.fillRect(x - 2, y - 1, 5, 3);
+      ctx.fillStyle = "#b9c4d6";
+      ctx.fillRect(x, y, 1, 1);
+      ctx.fillRect(x - 1, y + 1, 1, 1);
+    }
+  }
+
+  /* ================================================= rendu */
+  var ctxDessin = null;
+  var cv = null;
+
+  function dessineMiettes() {
+    var ctx = ctxDessin;
+    for (var i = 0; i < miettes.length; i++) {
+      var m = miettes[i];
+      var dy = 0;
+      if (m.hop > 0) dy = -Math.round(Math.sin((0.5 - Math.min(0.5, m.hop)) / 0.5 * Math.PI) * 3);
+      var spm = (i % 3 === 0) ? sp.miette2 : sp.miette;
+      ctx.drawImage(spm, Math.round(m.x), SOL - 2 + dy);
+    }
+  }
+
+  function dessineSalles() {
+    var ctx = ctxDessin;
+    var niveau = clamp(S.stock / stockMax(), 0, 1);
+    var couv = couvain();
+    for (var i = 0; i < S.salles.length; i++) {
+      var s = S.salles[i];
+      if (s[2] === 1) {
+        /* réserve de nourriture : petites piles */
+        var n = Math.round(niveau * 10);
+        for (var k = 0; k < n; k++) {
+          var dx = (k % 5) * 4 - 8 + ((k * 7) % 3) - 1;
+          var dy = Math.floor(k / 5) * 2 + ((k * 5) % 2);
+          ctx.drawImage(sp.miette2, Math.round(s[0] + dx), Math.round(s[1] + 2 - dy));
+        }
+      } else if (s[2] === 2 && couv > 0) {
+        /* couvain : oeufs puis larves */
+        var m = Math.min(12, Math.max(1, Math.round(Math.sqrt(couv) * 2.2)));
+        for (var j = 0; j < m; j++) {
+          var ex = (j % 5) * 5 - 10 + ((j * 3) % 3) - 1;
+          var ey = Math.floor(j / 5) * 3 - 2 + ((j * 5) % 2);
+          var spr = (j % 3 === 0) ? sp.larve : sp.oeuf;
+          ctx.drawImage(spr, Math.round(s[0] + ex), Math.round(s[1] + ey));
+        }
+      }
+    }
+  }
+
+  function dessineFourmis() {
+    var ctx = ctxDessin;
+    for (var i = 0; i < fourmis.length; i++) {
+      var f = fourmis[i];
+      var x = Math.round(f.x), y = Math.round(f.y);
+      if (!isFinite(x) || !isFinite(y)) continue;
+      if (x < -6 || x > L + 4 || y < -6 || y > H + 4) continue;
+      var spr = f.role ? sp.sol : sp.ouv;
+      var img = spr[f.dir > 0 ? 0 : 1];
+      ctx.drawImage(img, x - 2, y - (f.mode === 1 ? 3 : 1));
+    }
+  }
+
+  function dessineReine() {
+    var ctx = ctxDessin;
+    var r = salleRoyale();
+    if (!r) return;
+    var bob = (Math.floor(S.t * 1.4) % 2) ? 0 : 1;
+    ctx.drawImage(sp.reine[0], Math.round(r[0] - 5), Math.round(r[1] - 3 + bob));
+    /* halo discret */
+    var puls = 0.5 + 0.5 * Math.sin(S.t * 1.6);
+    ctx.fillStyle = "rgba(255,225,160," + (0.10 + 0.10 * puls).toFixed(3) + ")";
+    ctx.fillRect(Math.round(r[0] - 7), Math.round(r[1] - 5), 14, 1);
+  }
+
+  function salleRoyale() {
+    for (var i = 0; i < S.salles.length; i++) if (S.salles[i][2] === 0) return S.salles[i];
+    return null;
+  }
+
+  function dessineHl() {
+    var ctx = ctxDessin;
+    if (!S.hl || !(S.hl.jusqu > S.t)) return;
+    var s = S.segs[S.hl.seg];
+    if (!s) return;
+    var puls = 0.4 + 0.6 * Math.abs(Math.sin(S.t * 4));
+    ctx.fillStyle = "rgba(255,230,170," + puls.toFixed(3) + ")";
+    var n = 5;
+    for (var k = 0; k < n; k++) {
+      var t = (k + 0.5) / n;
+      var x = Math.round(s[0] + (s[2] - s[0]) * t);
+      var y = Math.round(s[1] + (s[3] - s[1]) * t);
+      ctx.fillRect(x, y - 1, 1, 1);
+      ctx.fillRect(x - 1, y + 1, 1, 1);
+    }
+  }
+
+  function texte(str, x, y) {
+    var ctx = ctxDessin;
+    str = String(str).toUpperCase();
+    for (var i = 0; i < str.length; i++) {
+      var k = ORDRE.indexOf(str.charAt(i));
+      if (k < 0) { x += 4; continue; }
+      ctx.drawImage(sp.police, k * 4, 0, 3, 5, x, y, 3, 5);
+      x += 4;
+    }
+    return x;
+  }
+
+  function hud() {
+    var ctx = ctxDessin;
+    var y = 3;
+    var x = texte("J" + S.jour, 4, y);
+    x += 5;
+    ctx.drawImage(sp.ant, x, y + 1);
+    x += 7;
+    x = texte(String(Math.round(S.pop)), x, y);
+    /* réserve de nourriture, à droite */
+    var n = Math.round(clamp(S.stock / stockMax(), 0, 1) * 10);
+    var xr = L - 4 - 10 * 4;
+    for (var i = 0; i < 10; i++) {
+      if (i < n) ctx.drawImage(sp.icone, xr + i * 4, y + 1);
+      else {
+        ctx.fillStyle = C.hud2;
+        ctx.fillRect(xr + i * 4 + 1, y + 2, 1, 1);
+      }
+    }
+  }
+
+  function dessiner() {
+    if (!ctxDessin || !mondeC) return;
+    var ctx = ctxDessin;
+    majCiel();
+    ctx.drawImage(cielC, 0, 0);
+    astre();
+    ctx.drawImage(mondeC, 0, 0);
+    dessineSalles();
+    dessineMiettes();
+    dessineFourmis();
+    dessineReine();
+    dessineHl();
+    var nuit = nuitFacteur(heureLocale());
+    if (nuit > 0.02) {
+      ctx.fillStyle = "rgba(8,10,28," + (0.20 * nuit).toFixed(3) + ")";
+      ctx.fillRect(0, 0, L, H);
+    }
+    hud();
+  }
+
+  /* ================================================= interactions */
+  var appui = null;
+  var dernieresMiettes = [];
+
+  function taper(x, y) {
+    if (!S) return;
+    x = clamp(fini(x, 0), 0, L - 1);
+    y = clamp(fini(y, 0), 0, H - 1);
+    var r = salleRoyale();
+    if (r) {
+      var dx = x - r[0], dy = y - r[1];
+      if (dx * dx + dy * dy < 9 * 9) {
+        if (S.stock >= PRIX_OEUF * 2 && S.pop + couvain() < capacite() * 1.2) {
+          S.stock -= PRIX_OEUF;
+          pondre(2);
+          S.boost = S.t + 3;
+        }
+        return;
+      }
+    }
+    if (y <= TERRE_Y) {
+      /* dépose une miette (2 à 3 par minute au plus) */
+      var maintenant = S.t;
+      var garde = [];
+      for (var i = 0; i < dernieresMiettes.length; i++) {
+        if (maintenant - dernieresMiettes[i] < 60) garde.push(dernieresMiettes[i]);
+      }
+      dernieresMiettes = garde;
+      if (dernieresMiettes.length >= 3) return;
+      if (miettes.length >= MAX_MIETTES) retirerMiette(0);
+      miettes.push({ x: Math.round(x), hop: 0.5 });
+      dernieresMiettes.push(maintenant);
+      return;
+    }
+    /* galerie : surbrillance + creusement accéléré 10 s */
+    var best = -1, bd = 7 * 7;
+    for (var k = 0; k < S.segs.length; k++) {
+      var s = S.segs[k];
+      var d = distSeg(x, y, s);
+      if (d < bd) { bd = d; best = k; }
+    }
+    if (best >= 0) {
+      S.hl = { seg: best, jusqu: S.t + 10 };
+      S.boost = S.t + 10;
+    }
+  }
+
+  function distSeg(px, py, s) {
+    var dx = s[2] - s[0], dy = s[3] - s[1];
+    var l2 = dx * dx + dy * dy || 1;
+    var u = clamp(((px - s[0]) * dx + (py - s[1]) * dy) / l2, 0, 1);
+    var x = s[0] + dx * u, y = s[1] + dy * u;
+    return (x - px) * (x - px) + (y - py) * (y - py);
+  }
+
+  /* ================================================= persistance */
+  var CLE = new URLSearchParams(location.search).get("k") || "";
+  var BASE = location.pathname.replace(/\/apps\/.*$/, "").replace(/\/$/, "");
+  var URL_KV = BASE + "/a/" + CLE + "/kv/fourmiliere";
+
+  function instantane() {
+    var fs = [];
+    for (var i = 0; i < fourmis.length; i++) {
+      var f = fourmis[i];
+      positionner(f);
+      fs.push([arr(f.x, S.entree), arr(f.y, SOL + 10), f.role ? 1 : 0,
+               arr(f.age, 0), arr(f.vie, DUREE_VIE)]);
+    }
+    var mx = [];
+    for (var k = 0; k < miettes.length; k++) mx.push(arr(miettes[k].x, 10));
+    return {
+      v: 1,
+      graine: S.graine,
+      alea: S.g.s >>> 0,
+      t0: Math.round(S.t0),
+      t: Math.round(S.t),
+      jour: S.jour,
+      entree: S.entree,
+      pop: Math.round(S.pop),
+      stock: Math.round(S.stock * 100) / 100,
+      naissances: S.naissances,
+      recoltes: S.recoltes,
+      creusees: S.creusees,
+      ponteT: Math.round(S.ponteT),
+      creuseT: Math.round(S.creuseT),
+      chute: Math.round(S.chute * 100) / 100,
+      recolte: Math.round(S.recolte * 100) / 100,
+      mortAcc: Math.round(S.mortAcc * 100) / 100,
+      segs: S.segs,
+      salles: S.salles,
+      couvees: S.couvees,
+      fourmis: fs,
+      miettesX: mx
+    };
+  }
+
+  function reparer(o) {
+    var i, j, e;
+    var segs = [], salles = [], couvees = [], fs = [], mx = [];
+    if (o.segs && o.segs.length) {
+      for (i = 0; i < o.segs.length && i < MAX_SEG; i++) {
+        e = o.segs[i];
+        if (!e || e.length < 5) continue;
+        var ax = arr(e[0], -1), ay = arr(e[1], -1), bx = arr(e[2], -1), by = arr(e[3], -1);
+        var r = clamp(arr(e[4], 2), 1, 4);
+        if (ax < 0 || ay < 0 || bx < 0 || by < 0) continue;
+        if (ax > L || bx > L || ay > H || by > H) continue;
+        segs.push([ax, ay, bx, by, r]);
+      }
+    }
+    if (o.salles && o.salles.length) {
+      for (i = 0; i < o.salles.length && i < MAX_SALLE; i++) {
+        e = o.salles[i];
+        if (!e || e.length < 5) continue;
+        var sx = arr(e[0], -1), sy = arr(e[1], -1), ty = clamp(arr(e[2], 1), 0, 2);
+        if (sx < 0 || sy < 0 || sx > L || sy > H) continue;
+        salles.push([sx, sy, ty, clamp(arr(e[3], 10), 4, 16), clamp(arr(e[4], 6), 3, 10)]);
+      }
+    }
+    if (o.couvees && o.couvees.length) {
+      for (i = 0; i < o.couvees.length && i < 40; i++) {
+        e = o.couvees[i];
+        if (!e || e.length < 2) continue;
+        couvees.push([fini(e[0], 0), clamp(arr(e[1], 1), 1, 8)]);
+      }
+    }
+    if (o.fourmis && o.fourmis.length) {
+      for (i = 0; i < o.fourmis.length && i < MAX_DESSIN; i++) {
+        e = o.fourmis[i];
+        if (!e || e.length < 3) continue;
+        fs.push([fini(e[0], 0), fini(e[1], 0), e[2] ? 1 : 0,
+                 Math.max(0, fini(e[3], 0)), Math.max(60, fini(e[4], DUREE_VIE))]);
+      }
+    }
+    if (o.miettesX && o.miettesX.length) {
+      for (i = 0; i < o.miettesX.length && i < MAX_MIETTES; i++) mx.push(clamp(arr(o.miettesX[i], 10), 2, L - 3));
+    }
+    var etat = {
+      v: 1,
+      graine: (arr(o.graine, 0) >>> 0) || 12345,
+      alea: (arr(o.alea, 1) >>> 0) || 1,
+      t0: fini(o.t0, 0),
+      t: fini(o.t, 0),
+      jour: Math.max(1, arr(o.jour, 1)),
+      entree: clamp(arr(o.entree, 120), 10, L - 10),
+      pop: clamp(arr(o.pop, 18), 1, POP_MAX),
+      stock: Math.max(0, fini(o.stock, 30)),
+      naissances: Math.max(0, arr(o.naissances, 0)),
+      recoltes: Math.max(0, arr(o.recoltes, 0)),
+      creusees: Math.max(0, arr(o.creusees, 0)),
+      ponteT: Math.max(0, fini(o.ponteT, 0)),
+      creuseT: Math.max(0, fini(o.creuseT, 0)),
+      chute: Math.max(0, fini(o.chute, 0)),
+      recolte: Math.max(0, fini(o.recolte, 0)),
+      mortAcc: Math.max(0, fini(o.mortAcc, 0)),
+      segs: segs,
+      salles: salles,
+      couvees: couvees,
+      miettesX: mx
+    };
+    return { etat: etat, fourmis: fs };
+  }
+
+  function installer(o) {
+    var r = reparer(o);
+    if (!r.etat.segs.length || !r.etat.salles.length) return false;
+    var aUneRoyale = false;
+    for (var i = 0; i < r.etat.salles.length; i++) if (r.etat.salles[i][2] === 0) aUneRoyale = true;
+    if (!aUneRoyale) r.etat.salles.push([r.etat.entree, 80, 0, 11, 6]);
+    S = r.etat;
+    S.g = new Graine(S.alea);
+    if (!S.t0 || S.t0 > S.t) S.t0 = S.t - 86400;
+    S.jour = Math.max(1, 1 + Math.floor((S.t - S.t0) / 86400));
+    construireGraphe();
+    bakeMonde();
+    fourmis = [];
+    for (var k = 0; k < r.fourmis.length; k++) {
+      var e = r.fourmis[k];
+      var f = {
+        x: e[0], y: e[1], role: e[2], age: e[3], vie: e[4],
+        seg: -1, u: 0, dir: 1, mode: 0, vit: 6 + (S.g.r() * 8),
+        but: 0, repos: 0, porte: 0, cible: null
+      };
+      rattacher(f);
+      positionner(f);
+      fourmis.push(f);
+    }
+    miettes = [];
+    for (var m = 0; m < S.miettesX.length; m++) miettes.push({ x: S.miettesX[m], hop: 0 });
+    repeupler();
+    return true;
+  }
+
+  /* ================================================= boucle */
+  function simuler(dt) {
+    var reste = fini(dt, 0);
+    if (reste <= 0 || !S) return 0;
+    var n = 0, total = reste;
+    while (reste > 0 && n++ < 30000) {
+      var p = Math.min(reste, PAS_ABS);
+      economie(p, true);
+      reste -= p;
+    }
+    repeupler();
+    return total;
+  }
+
+  function image(dt) {
+    if (!S) return;
+    var d = clamp(fini(dt, 0), 0, 1.5);
+    economie(d, false);
+    bougerFourmis(d);
+    repeupler();
+    dessiner();
+  }
+
+  var resteImage = 0;
+
+  function boucle(ts) {
+    var t = fini(ts, 0) / 1000;
+    if (!dernierTick) dernierTick = t;
+    var dt = t - dernierTick;
+    dernierTick = t;
+    if (dt < 0) dt = 0;
+    resteImage += dt;
+    /* 30 images par seconde : le temps réel n'est jamais perdu, on saute
+       seulement des rafraîchissements (l'Echo n'a qu'un Go de mémoire) */
+    if (resteImage < 1 / 30) { requestAnimationFrame(boucle); return; }
+    var d = Math.min(resteImage, 0.5);
+    resteImage = 0;
+    image(d);
+    requestAnimationFrame(boucle);
+  }
+
+  /* ================================================= démarrage */
+  function maintenant() { return Date.now() / 1000; }
+
+  function lireLocal() {
+    try {
+      var v = localStorage.getItem("fourmiliere");
+      return v ? JSON.parse(v) : null;
+    } catch (e) { return null; }
+  }
+
+  function ecrireLocal(txt) {
+    try { localStorage.setItem("fourmiliere", txt); } catch (e) {}
+  }
+
+  function lireKV() {
+    if (!CLE) return Promise.reject(new Error("sans cle"));
+    var ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    var minuteur = ctrl ? setTimeout(function () { ctrl.abort(); }, 4000) : null;
+    return fetch(URL_KV, { cache: "no-store", signal: ctrl ? ctrl.signal : undefined })
+      .then(function (r) {
+        if (minuteur) clearTimeout(minuteur);
+        if (!r.ok) throw new Error("http " + r.status);
+        return r.json();
+      })
+      .then(function (o) {
+        if (!o || typeof o !== "object" || Array.isArray(o) || !o.v) throw new Error("vide");
+        return o;
+      });
+  }
+
+  var sauvEnCours = false;
+
+  function sauver() {
+    if (!S || sauvEnCours) return;
+    var txt;
+    try { txt = JSON.stringify(instantane()); } catch (e) { return; }
+    ecrireLocal(txt);
+    if (!CLE) return;
+    sauvEnCours = true;
+    var libere = function () { sauvEnCours = false; };
+    setTimeout(libere, 8000);      /* filet : un POST muet ne bloque pas tout */
+    fetch(URL_KV, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: txt
+    }).then(libere, libere);
+  }
+
+  function sauverSync() {
+    if (!S) return;
+    var txt;
+    try { txt = JSON.stringify(instantane()); } catch (e) { return; }
+    ecrireLocal(txt);
+    if (!CLE) return;
+    try {
+      if (navigator && navigator.sendBeacon) {
+        var b = new Blob([txt], { type: "application/json" });
+        if (navigator.sendBeacon(URL_KV, b)) return;
+      }
+    } catch (e) {}
+    try {
+      fetch(URL_KV, {
+        method: "POST", keepalive: true,
+        headers: { "Content-Type": "application/json" }, body: txt
+      });
+    } catch (e) {}
+  }
+
+  function dureeTexte(s) {
+    s = Math.max(1, Math.round(s));
+    var j = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600);
+    var m = Math.floor((s % 3600) / 60);
+    if (j > 0) return j + " j" + (h > 0 ? " " + h + " h" : "");
+    if (h > 0) return h + " h" + (m > 0 ? " " + (m < 10 ? "0" + m : m) : "");
+    return m + " min";
+  }
+
+  function plur(n, un, plusieurs) {
+    return n + " " + (n > 1 ? plusieurs : un);
+  }
+
+  function montrerResume(d, cr, na, mi) {
+    var el = document.getElementById("resume");
+    if (!el) return;
+    var corps = [];
+    if (cr > 0) corps.push(plur(cr, "galerie creusée", "galeries creusées"));
+    if (na > 0) corps.push(plur(na, "naissance", "naissances"));
+    if (mi > 0) corps.push(plur(mi, "miette récoltée", "miettes récoltées"));
+    if (!corps.length) corps.push("la colonie a veillé");
+    el.textContent = "pendant ton absence (" + dureeTexte(d) + ") : " + corps.join(", ");
+    el.classList.add("vu");
+    setTimeout(function () { el.classList.remove("vu"); }, 6000);
+  }
+
+  function appliquerEnregistrement(o) {
+    var ok = false;
+    try { ok = installer(o); } catch (e) { ok = false; }
+    if (!ok) {
+      mondeInitial((Date.now() % 2147483647) >>> 0);
+      S.t0 = maintenant();
+      S.t = S.t0;
+      S.jour = 1;
+      return;
+    }
+    var ecart = clamp(maintenant() - S.t, 0, PLAFOND_ABS);
+    var c0 = S.creusees, n0 = S.naissances, m0 = S.recoltes;
+    if (ecart > 0) simuler(ecart);
+    var dc = S.creusees - c0, dn = S.naissances - n0, dm = S.recoltes - m0;
+    if (ecart >= 90) montrerResume(ecart, dc, dn, dm);
+  }
+
+  function demarrer() {
+    if (!preparerEcran()) return;
+    bakeSprites();
+
+    lireKV()
+      .then(function (o) { appliquerEnregistrement(o); })
+      .catch(function () {
+        var loc = lireLocal();
+        if (loc) appliquerEnregistrement(loc);
+        else {
+          mondeInitial((Date.now() % 2147483647) >>> 0);
+          S.t0 = maintenant();
+          S.t = S.t0;
+        }
+        if (!mondeX) {
+          try { bakeMonde(); } catch (e) {}
+        }
+      });
+
+    /* au cas où la lecture traîne : un monde par défaut s'affiche quand même */
+    if (!S) {
+      try {
+        mondeInitial((Date.now() % 2147483647) >>> 0);
+        S.t0 = maintenant();
+        S.t = S.t0;
+        bakeMonde();
+      } catch (e) {}
+    }
+
+    cv.addEventListener("pointerdown", function (e) {
+      var r = cv.getBoundingClientRect();
+      appui = {
+        x: (e.clientX - r.left) / Math.max(1, r.width) * L,
+        y: (e.clientY - r.top) / Math.max(1, r.height) * H,
+        t: Date.now(), bouge: 0
+      };
+    }, { passive: true });
+
+    cv.addEventListener("pointermove", function (e) {
+      if (!appui) return;
+      var r = cv.getBoundingClientRect();
+      var x = (e.clientX - r.left) / Math.max(1, r.width) * L;
+      var y = (e.clientY - r.top) / Math.max(1, r.height) * H;
+      if (Math.abs(x - appui.x) + Math.abs(y - appui.y) > 4) appui.bouge = 1;
+    }, { passive: true });
+
+    window.addEventListener("pointerup", function (e) {
+      if (!appui) return;
+      var a = appui;
+      appui = null;
+      if (a.bouge) return;
+      if (Date.now() - a.t > 700) return;
+      var r = cv.getBoundingClientRect();
+      var x = (e.clientX - r.left) / Math.max(1, r.width) * L;
+      var y = (e.clientY - r.top) / Math.max(1, r.height) * H;
+      taper(x, y);
+    }, { passive: true });
+
+    window.addEventListener("pagehide", sauverSync);
+    window.addEventListener("blur", sauverSync);
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "hidden") sauverSync();
+    });
+    setInterval(sauver, 20000);
+
+    requestAnimationFrame(boucle);
+  }
+
+  /* point d'entrée de test / debug (hors page) */
+  window.__fourmiliere = {
+    neuf: function (graine, t0) {
+      preparerEcran();
+      mondeInitial((graine >>> 0) || 1);
+      S.t0 = fini(t0, maintenant());
+      S.t = S.t0;
+      bakeSprites();
+      bakeMonde();
+      return S;
+    },
+    installer: installer,
+    avancer: simuler,
+    image: image,
+    instantane: instantane,
+    etat: function () { return S; },
+    miettes: function () { return miettes; },
+    fourmis: function () { return fourmis; },
+    taper: taper,
+    capacite: capacite,
+    dessiner: dessiner,
+    sprites: function () { bakeSprites(); return sp; }
+  };
+
+  if (!(window.__fourmiliereTest === true)) demarrer();
+})();
+</script>
+</body>
+</html>

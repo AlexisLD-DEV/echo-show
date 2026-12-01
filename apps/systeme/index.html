@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=960, initial-scale=1">
+<title>Système</title>
+<style>
+  :root { --carte:#141a24; --bord:#243040; --txt:#e8eef7; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:#080b10; color:var(--txt);
+              font-family:"Roboto",sans-serif; overflow:hidden; }
+  #t { display:grid; grid-template-columns:1fr 1fr; gap:10px; padding:12px;
+       height:100%; grid-auto-rows:min-content; align-content:start; }
+  .c { background:var(--carte); border:1px solid var(--bord); border-radius:14px; padding:12px 14px; }
+  .c h2 { margin:0 0 6px; font-size:11px; font-weight:600; color:#7d8590; letter-spacing:1.2px; }
+  .c .v { font-size:15px; line-height:1.45; word-break:break-word; }
+  .v small { color:#7d8590; font-size:11px; }
+</style>
+</head>
+<body>
+<div id="t">
+  <div class="c"><h2>APPAREIL</h2><div class="v" id="appareil">…</div></div>
+  <div class="c"><h2>BATTERIE / RÉSEAU</h2><div class="v" id="reseau">…</div></div>
+  <div class="c"><h2>DERNIÈRE CAPTURE</h2><div class="v" id="capture"><small>appuie pour prendre</small></div></div>
+  <div class="c"><h2>PONT</h2><div class="v" id="pont">…</div></div>
+</div>
+<script>
+const p = new URLSearchParams(location.search);
+const CLE = p.get("k") || "";
+const BASE = location.pathname.replace(/\/apps\/.*$/, "").replace(/\/$/, "");
+const el = id => document.getElementById(id);
+
+async function action(nom) {
+  const t0 = performance.now();
+  const r = await fetch(`${BASE}/a/${CLE}/deck/${nom}`, { method:"POST" });
+  const d = await r.json();
+  return { ...d, ms: Math.round(performance.now() - t0) };
+}
+
+async function rafraichir() {
+  try {
+    const d = await action("statut");
+    const brut = d.out || "";
+    const m = brut.match(/level:\s*(\d+)/);
+    const up = brut.match(/up\s+(\d+\s*(?:min|h|days?|day)[^·]*)/);
+    el("appareil").innerHTML = `Echo Show 5 · LineageOS<br><small>${up ? "allumé depuis " + up[1].trim() : ""}</small>`;
+    el("reseau").innerHTML = `batterie ${m ? m[1] + " %" : "?"}<br><small>via Tailscale · ${d.ms} ms</small>`;
+    el("pont").innerHTML = `<small>réponse en ${d.ms} ms</small><br>${new Date().toTimeString().slice(0,8)}`;
+  } catch (e) {
+    el("pont").textContent = "pont injoignable";
+  }
+}
+el("capture").parentElement.addEventListener("click", async () => {
+  el("capture").textContent = "capture…";
+  const d = await action("capture");
+  el("capture").innerHTML = d.ok ? "<small>envoyée au pont</small>" : "<small>échec</small>";
+});
+rafraichir(); setInterval(rafraichir, 15000);
+</script>
+</body>
+</html>

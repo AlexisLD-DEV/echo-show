@@ -1,0 +1,2124 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Rouen</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0a0d14;
+               font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+               touch-action: none; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #hud { position: fixed; left: 16px; top: 12px; z-index: 5; pointer-events: none;
+         color: #f4f1ea; text-shadow: 0 1px 6px rgba(0,0,0,.75); }
+  #hud .sous { font-size: 12px; opacity: .78; letter-spacing: .6px; margin-top: 2px; }
+  /* nom de la rue : en bas au milieu, lisible sans masquer la vue */
+  #nomrue {
+    position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
+    z-index: 6; pointer-events: none; white-space: nowrap;
+    padding: 7px 20px; border-radius: 999px;
+    background: rgba(8, 12, 20, .55); border: 1px solid rgba(255, 255, 255, .13);
+    color: #f2f6fc; font: 600 16px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    letter-spacing: .3px; text-shadow: 0 1px 4px rgba(0, 0, 0, .6);
+    opacity: 0; transition: opacity .45s ease;
+  }
+  #nomrue.vu { opacity: 1; }
+  #barre { position: fixed; right: 78px; bottom: 12px; z-index: 6; display: flex; gap: 8px; }
+  #barre div {
+    width: 46px; height: 46px; border-radius: 50%; display: flex; align-items: center;
+    justify-content: center; font-size: 19px; color: #eef3fb;
+    background: rgba(10,14,22,.62); border: 1px solid rgba(255,255,255,.16);
+  }
+  #barre div:active { background: rgba(255,255,255,.22); }
+  #attente { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column;
+             align-items: center; justify-content: center; gap: 14px; color: #cfe0f5;
+             background: radial-gradient(120% 120% at 50% 0%, #1a2636 0%, #080b11 70%);
+             transition: opacity .45s ease; }
+  #attente.cache { opacity: 0; pointer-events: none; }
+  #attente .pt { width: 30px; height: 30px; border-radius: 50%;
+                 border: 3px solid rgba(255,255,255,.16); border-top-color: #7fb2f0;
+                 animation: tour .85s linear infinite; }
+  #attente p { margin: 0; font-size: 13px; color: #90a6c2; }
+  @keyframes tour { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">
+  <div class="sous" id="sous">promenade</div>
+</div>
+<div id="nomrue"></div>
+<div id="barre">
+  <div id="b-vue" title="Changer de vue">⇕</div>
+  <div id="b-nuit" title="Forcer la lumière">☾</div>
+</div>
+<div id="attente"><div class="pt"></div><p id="msg">Chargement de Rouen…</p></div>
+
+<script>
+(function () {
+  "use strict";
+
+  /* =====================================================================
+     ROUEN — promenade 3D dans les vraies rues, géométrie extraite d'OpenStreetMap.
+     Moteur maison en WebGL : un seul programme de shaders, deux atlas 512².
+     Aucune librairie ni image externe : géométrie et motifs procéduraux.
+     ===================================================================== */
+
+  var BASE = location.pathname.replace(/\/apps\/.*$/, "").replace(/\/$/, "");
+  var COMMERCES = null, ATLAS = null;
+  window.__erreurs = [];
+  window.__signes = [];
+  window.onerror = function (m, f, l) { window.__erreurs.push(String(m) + " @" + l); };
+  var CLE = (location.pathname.split("/")[1] || "").replace(/^echo-/, "").trim();
+
+  var cv = document.getElementById("c");
+  var gl = cv.getContext("webgl", { antialias: true, alpha: false, powerPreference: "high-performance" })
+        || cv.getContext("experimental-webgl");
+  var msg = document.getElementById("msg");
+  var attente = document.getElementById("attente");
+
+  if (!gl) {
+    msg.textContent = "WebGL indisponible sur cet appareil.";
+    return;
+  }
+
+  /* ---------------------------------------------------------------- shaders */
+  var precisionPartagee = `#ifdef GL_FRAGMENT_PRECISION_HIGH
+#define COMMUN highp
+#else
+#define COMMUN mediump
+#endif
+`;
+  var VS = precisionPartagee + `attribute vec4 aPos, aNor, aCol, aDetail;
+uniform mat4 uVP;
+uniform COMMUN vec3 uOeil;
+uniform vec3 uDroite, uVerticale;
+uniform COMMUN vec3 uAvant;
+uniform vec2 uChamp;
+uniform lowp int uPasse;
+varying COMMUN vec3 vPos, vNor;
+varying COMMUN vec4 vCol, vForme, vRepere, vSouche;
+varying COMMUN float vDist;
+void main() {
+  vCol = aCol;
+  vNor = aNor.xyz;
+  vPos = aPos.xyz;
+  vForme = aDetail;                 // le long de la route (m) pour le marquage au sol
+  if (uPasse == 1) {
+    vPos = vec3(aPos.xy, 0.0);
+    gl_Position = vec4(aPos.xy, 0.999, 1.0);
+    return;
+  }
+  if (uPasse == 2) {
+    // Imposteur du lointain : rectangle englobant dans le plan de l'écran.
+    vec3 axe = vec3(aNor.x, 0.0, aNor.y);
+    vec3 travers = vec3(-aNor.y, 0.0, aNor.x);
+    float haut = aPos.y + aPos.w + 1.4;
+    vec3 demi = vec3(aNor.z, haut * 0.5, aNor.w);
+    vec3 centre = vec3(aPos.x, demi.y, aPos.z);
+    // Bornes projetées de la boîte, limitées au champ et au plan proche.
+    vec3 delta = centre - uOeil;
+    vec2 milieu = vec2(dot(delta,uDroite),dot(delta,uVerticale));
+    vec2 extension = vec2(dot(abs(vec3(dot(uDroite,axe),uDroite.y,dot(uDroite,travers))),demi),
+                          dot(abs(vec3(dot(uVerticale,axe),uVerticale.y,dot(uVerticale,travers))),demi));
+    float z = dot(delta,uAvant);
+    float dz = dot(abs(vec3(dot(uAvant,axe),uAvant.y,dot(uAvant,travers))),demi);
+    if (z + dz < 0.6) { gl_Position=vec4(2.0,2.0,2.0,1.0); return; }
+    float pres=max(z-dz,0.6), loin=max(z+dz,0.6);
+    vec2 bas=min((milieu-extension)/pres,(milieu-extension)/loin);
+    vec2 hautXY=max((milieu+extension)/pres,(milieu+extension)/loin);
+    vec2 xy=clamp(mix(bas,hautXY,aDetail.xy*0.5+0.5),-uChamp,uChamp);
+    vPos=uOeil+(uAvant+uDroite*xy.x+uVerticale*xy.y)*max(z,0.61);
+    vForme = vec4(aNor.zw, aPos.y, aPos.w);
+    vRepere = vec4(aPos.xz, aNor.xy);
+    float nb = aDetail.w>2.6 && aCol.w>0.55 ? 3.0 : 2.0;
+    vec3 i = vec3(0,1,2);
+    vec3 f = (i+0.32+0.36*fract(aCol.w*7.0+i*0.618))/nb;
+    vSouche = vec4(aDetail.z-aDetail.w+i*0.8 + f*(2.0*aDetail.w-(nb-1.0)*0.8),
+                   aDetail.w>0.0 ? nb : 0.0);
+  }
+  vDist = length(vPos - uOeil);
+  gl_Position = uVP * vec4(vPos, 1.0);
+  // Séparer les plaques même dans un tampon de profondeur 16 bits en vue aérienne.
+  if (uPasse==0 && aCol.w>=3.0 && aCol.w<14.0)
+    gl_Position.z += (aCol.w-2.0)*0.00004*gl_Position.w;
+}`;
+  var profondeurFragment = gl.getExtension("EXT_frag_depth");
+  var FS = (profondeurFragment ? "#extension GL_EXT_frag_depth : enable\n#define WRITE_DEPTH(z) gl_FragDepthEXT = (z)\n" : "#define WRITE_DEPTH(z)\n") + precisionPartagee + `#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying COMMUN vec3 vPos, vNor;
+varying COMMUN vec4 vCol, vForme, vRepere, vSouche;
+varying COMMUN float vDist;
+uniform lowp int uPasse;
+uniform COMMUN vec3 uOeil;
+uniform vec3 uLum, uAmp, uSol, uBrume, uHaut, uBas;
+uniform float uPortee, uNuit, uPhase;
+uniform float uOmbres;
+uniform sampler2D uAtlas, uAtlasMat;
+uniform COMMUN vec3 uAvant;
+uniform vec2 uPixel, uCap;
+float hash21(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+float vignette() {
+  vec2 q = gl_FragCoord.xy * uPixel - 1.0;
+  return 1.0 - 0.085 * smoothstep(0.20, 1.85, dot(q,q));
+}
+// Intersection rayon/boîte en repère du faîtage. Les inverses sont partagés
+// par la maison et ses souches. t reste une distance en mètres.
+vec2 boiteRayon(vec3 o, vec3 inv, vec3 demi, out vec3 normale) {
+  vec3 a = (-demi-o)*inv, b = (demi-o)*inv;
+  vec3 lo = min(a,b), hi = max(a,b);
+  float t = max(max(lo.x,lo.y),lo.z);
+  normale = (lo.x >= max(lo.y,lo.z)) ? vec3(-sign(inv.x),0,0)
+          : (lo.y >= lo.z ? vec3(0,-sign(inv.y),0) : vec3(0,0,-sign(inv.z)));
+  return vec2(t,min(min(hi.x,hi.y),hi.z));
+}
+void main() {
+  WRITE_DEPTH(gl_FragCoord.z);
+  if (uPasse == 1) {
+    vec2 uv = vPos.xy * 0.5 + 0.5;
+    vec3 sky = mix(uBas,uHaut,pow(clamp((uv.y-0.5)*2.0,0.0,1.0),0.85));
+    // disque solaire + halo : c'est ce qui donne une heure et une direction à la lumière
+    vec3 vers = normalize(vec3(uCap.x, 0.0, uCap.y)
+               + vec3(uCap.y, 0.0, -uCap.x)*(uv.x-0.5)*2.0
+               + vec3(0.0,(uv.y-0.5)*1.4,0.0));
+    float versSoleil = clamp(dot(vers, normalize(uLum)), -1.0, 1.0);
+    float disque = smoothstep(0.9965, 0.9985, versSoleil) * (1.0 - uNuit);
+    float halo = pow(max(versSoleil, 0.0), 220.0) * 0.55 * (1.0 - uNuit)
+               + pow(max(versSoleil, 0.0), 12.0) * 0.10 * (1.0 - uNuit);
+    sky += vec3(1.0, 0.93, 0.78) * (disque * 1.4 + halo);
+    gl_FragColor = vec4(sky*vignette(),1.0);
+    return;
+  }
+  vec3 p = vPos, n = vNor, base = vCol.rgb;
+  float dist = vDist;
+  bool mur;
+  float mat = 0.0;
+  if (uPasse == 2) {
+    vec2 axe = vRepere.zw, ortho = vec2(-axe.y,axe.x);
+    vec2 rel = uOeil.xz - vRepere.xy;
+    vec3 o = vec3(dot(rel,axe),uOeil.y,dot(rel,ortho));
+    vec3 vis = normalize((vPos-uOeil)*(1.0/64.0));
+    vec3 dir = vec3(dot(vis.xz,axe),vis.y,dot(vis.xz,ortho));
+    vec3 inv = mix(vec3(-1.0),vec3(1.0),step(vec3(0.0),dir)) / max(abs(dir),vec3(0.0002));
+    float haut = vForme.z+vForme.w;
+    vec2 hit = boiteRayon(o-vec3(0,haut*0.5,0),inv,vec3(vForme.x,haut*0.5,vForme.y),n);
+    float pente = vForme.w/vForme.y;
+    for (int i=0;i<2;i++) {
+      vec3 pan = vec3(0,1,(i==0 ? pente : -pente));
+      float den = dot(dir,pan), num = haut-dot(o,pan);
+      if (den < -0.0001) {
+        float t = num/den;
+        if (t > hit.x) { hit.x=t; n=normalize(pan); }
+      } else if (den > 0.0001) hit.y=min(hit.y,num/den);
+      else if (num < 0.0) hit.y=-1.0;
+    }
+    float t = hit.x <= hit.y && hit.x > 0.0 ? hit.x : 8000.0;
+    mur = abs(n.y)<0.45;
+    if (!mur) base = vec3(0.25,0.28,0.34)*(0.9+0.22*vCol.w);
+    // Les souches partagent leur tranche en y et z. La plupart des pixels
+    // l'évitent entièrement, seules les abscisses diffèrent entre les blocs.
+    if (vSouche.w > 0.0) {
+      vec2 rel = vec2(o.y-haut-0.7+0.4*pente,o.z);
+      vec2 a = (-vec2(0.7,0.4)-rel)*inv.yz, b = (vec2(0.7,0.4)-rel)*inv.yz;
+      vec2 ent = min(a,b), fin = max(a,b);
+      float debut=max(ent.x,ent.y), limite=min(fin.x,fin.y);
+      if (debut<=min(limite,t) && limite>0.0) {
+        for (int i=0;i<3;i++) {
+          if (float(i)>=vSouche.w) break;
+          float centre=(vSouche[i]-o.x)*inv.x, rayon=0.4*abs(inv.x);
+          float face=centre-rayon, h=max(face,debut);
+          if (h>0.0 && h<t && h<=min(centre+rayon,limite)) {
+            t=h; mur=false; base=vec3(0.53,0.245,0.165);
+            n=face>=debut ? vec3(-sign(inv.x),0,0) :
+              (ent.x>=ent.y ? vec3(0,-sign(inv.y),0) : vec3(0,0,-sign(inv.z)));
+          }
+        }
+      }
+    }
+    if (t>7900.0) discard;
+    n = vec3(axe.x*n.x+ortho.x*n.z,n.y,axe.y*n.x+ortho.y*n.z);
+    p = uOeil + vis*t; dist=t;
+    // Même projection perspective que le maillage proche (near=0.6, far=900).
+    float eyeZ = t * dot(vis,uAvant);
+    WRITE_DEPTH(1.00066711 - 0.60040027/max(eyeZ,0.6));
+  } else {
+    mat = vCol.w;
+    if (mat == 14.0 && uOmbres < 0.5) discard;
+    mur = mat == 1.0;
+    if (mat == 2.0) {
+      float demi = vCol.y, lat = abs(vCol.x), bord = lat - demi;
+      float along = vForme.x;
+      float grain = hash21(floor(p.xz * 2.4)) * 0.55 + hash21(floor(p.xz * 0.5)) * 0.45;
+      // enrobé : grain fin, très légère variation de teinte d'un bout de rue à l'autre
+      base = vec3(100.0,104.0,108.0)/255.0 * (0.965 + 0.070 * grain);
+      if (bord > 0.0) {
+        // trottoir : béton clair, joints de 1,4 m dans les deux sens
+        float joint = min(step(0.945, fract(along / 1.4)), step(0.93, fract(vCol.x / 1.4)));
+        base = vec3(177.0,174.0,164.0)/255.0 * (0.93 + 0.11 * grain) - 0.075 * joint;
+        // bordure : arête franche et claire entre chaussée et trottoir
+        base = mix(base, vec3(177.0,178.0,171.0)/255.0, smoothstep(0.24, 0.05, bord));
+      }
+      // marquage : axe discontinu sur les chaussées assez larges, rives peintes
+      if (demi > 3.6 && bord < -0.30) {
+        // axe discontinu, et seulement sur les chaussées assez larges :
+        // les petites rues de Rouen n'ont pas de ligne au sol
+        float axe = smoothstep(0.10, 0.02, lat) * step(0.36, fract(along / 11.0));
+        base = mix(base, vec3(0.80, 0.79, 0.745), axe * 0.80);
+      }
+    }
+  }
+  if ((mat==1.0 || mat==15.0) && vForme.w>0.5) {
+    float id=mod(floor(vForme.z+0.5),16.0);
+    vec2 motif=vec2(0.6);
+    if(id==1.0) motif=vec2(0.45,0.30);
+    if(id==2.0) motif=vec2(0.232,0.154);
+    if(id==3.0) motif=vec2(1.2,0.6);
+    if(id==4.0) motif=vec2(0.3,0.22);
+    if(id==5.0) motif=vec2(0.168,0.095);
+    if(id==6.0) motif=vec2(0.43,1.2);
+    if(id==7.0) motif=vec2(0.16,1.2);
+    if(id==8.0) motif=vec2(1.2,3.0);
+    vec2 local=mat==15.0 ? vForme.xy : vec2(vForme.x,p.y-vForme.y);
+    vec2 uv=fract(local/motif);
+    vec2 cell=vec2(mod(min(id,7.0),4.0),floor(min(id,7.0)/4.0));
+    vec2 texuv=(cell+vec2(0.015,0.008)+uv*vec2(0.97,0.984))*vec2(0.25,0.5);
+    vec3 texel=texture2D(uAtlasMat,texuv).rgb;
+    vec3 nominal=vec3(224.0,216.0,198.0)/255.0;
+    if(id==1.0) nominal=vec3(232.0,225.0,207.0)/255.0;
+    if(id==2.0) nominal=vec3(161.0,91.0,69.0)/255.0;
+    if(id==3.0) nominal=vec3(177.0,178.0,171.0)/255.0;
+    if(id==4.0) nominal=vec3(66.0,76.0,88.0)/255.0;
+    if(id==5.0) nominal=vec3(160.0,98.0,72.0)/255.0;
+    if(id==6.0) nominal=vec3(151.0,162.0,169.0)/255.0;
+    if(id==7.0) nominal=vec3(88.0,66.0,49.0)/255.0;
+    float fondu=smoothstep(8.0,24.0,dist);
+    if(id==3.0 || id==8.0) fondu=smoothstep(30.0,80.0,dist);
+    if(id==8.0) {
+      float pan=1.0-step(0.16,mod(local.x,1.2));
+      texel=mix(base,vec3(88.0,66.0,49.0)/255.0,pan*(1.0-fondu));
+    } else texel=base*mix(vec3(1.0),texel/nominal,1.0-fondu);
+    base=texel;
+  }
+  float d = max(dot(n,uLum),0.0);
+  vec3 c = base * (uAmp + uSol*(d*0.78) + vec3(0.125,0.115,0.125)*(0.5+0.5*n.y));
+  if (mat == 3.0) {
+    float vague = sin(dot(p.xz,vec2(0.095,0.24))+uPhase*8.0
+                      + 0.72*sin(p.x*0.14-uPhase*4.0));
+    float rasant = 1.0-clamp(abs(uOeil.y-p.y)/max(dist,1.0),0.0,1.0);
+    c = mix(c,mix(uHaut,uBas,rasant),0.08+0.19*rasant*rasant+0.035*vague);
+  }
+  if (mur) {
+    c *= mix(0.78,1.0,smoothstep(0.0,2.3,p.y));
+    // Baies 1,05 x 1,45 m, allège 0,95 m, maille 2,65 m.
+    float along=vForme.w>0.5 ? vForme.x : ((abs(n.x)>abs(n.z))?p.z:p.x);
+    float col=fract(along/2.65), et=fract(p.y/3.0);
+    float baie=step(0.30,col)*step(col,0.70)*step(0.3167,et)*step(et,0.8);
+    float cadre=step(0.25,col)*step(col,0.75)*step(0.2767,et)*step(et,0.84);
+    float fondu=1.0-smoothstep(30.0,80.0,dist);
+    c=mix(c,c*0.78,clamp(cadre-baie,0.0,1.0)*fondu);
+    c=mix(c,vec3(66.0,84.0,101.0)/255.0,baie*0.94);
+    if (vForme.w>0.5 && dist<60.0) {
+      float volet=step(0.70,col)*step(col,0.90)*step(0.3167,et)*step(et,0.8);
+      // type 1 est encodé dans le signe de la matière pour les murs proches.
+      float bt=floor(vForme.z/16.0);
+      if(bt==1.0) c=mix(c,vec3(88.0,66.0,49.0)/255.0,volet*fondu);
+      if(bt==2.0) {
+        float garde=step(0.25,col)*step(col,0.75)*step(0.32,et)*step(et,0.45);
+        c=mix(c,vec3(54.0,59.0,63.0)/255.0,garde*fondu);
+      }
+    }
+  }
+  if (mat == 12.0) {
+    // enseigne : la texture porte le nom, la couleur de marque et le cadre
+    vec3 s = texture2D(uAtlas, vForme.yz).rgb;
+    c = s * (0.62 + 0.42 * uSol + 0.20 * uAmp);
+    if (uNuit > 0.55) c = mix(c, s * vec3(255.0,206.0,145.0)/255.0, 0.55);            // les vitrines s'allument
+  }
+  if (mat == 13.0) {
+    // devanture de commerce : verre sombre qui renvoie le ciel, encadrement clair
+    float hh = clamp((p.y - 0.22) / 2.30, 0.0, 1.0);
+    vec3 verre = mix(vec3(0.055,0.070,0.085), vec3(0.30,0.36,0.42), smoothstep(0.22, 1.0, hh));
+    c = verre * (0.72 + 0.40 * uSol);
+    c = mix(c, vec3(0.30,0.28,0.26), smoothstep(0.06, 0.0, hh) * 0.85);   // soubassement
+    if (uNuit > 0.5) c = mix(c, vec3(255.0,206.0,145.0)/255.0, 0.62);               // vitrine allumée
+  }
+  if (mat == 7.0) {
+    // place pavée : petits blocs irréguliers, joints sombres
+    // pavés de 35 cm, joints courts : la maille large faisait des dalles de 1,2 m
+    vec2 q = fract(p.xz * 0.7);                    // deux échelles croisées : gros blocs + joints
+    vec2 b2 = floor(p.xz * 2.9), f = q;
+    float g2 = hash21(b2);
+    float joint = smoothstep(0.0, 0.045, min(min(f.x, 1.0-f.x), min(f.y, 1.0-f.y)));
+    c = mix(base * (0.92 + 0.11 * g2), base * 0.66, 1.0 - joint);
+    // au loin, la maille scintille : on revient à un pavé uni
+    c = mix(c, base * 0.97, smoothstep(14.0, 48.0, dist) * 0.9);
+  }
+  if (mat == 9.0) c = mix(c, vec3(255.0,206.0,145.0)/255.0, uNuit);         // tête de lampadaire
+  float b = pow(clamp(dist/uPortee,0.0,1.0),2.4);
+  if (mat == 14.0) c=mix(c,vec3(77.0,89.0,117.0)/255.0,vForme.x*(1.0-uNuit));
+  c=min(c,vec3(240.0/255.0));
+  gl_FragColor = vec4(mix(c,uBrume,b)*vignette(),1.0);
+}`;
+
+  function compile(type, src) {
+    var s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      throw new Error(gl.getShaderInfoLog(s) || "shader");
+    }
+    return s;
+  }
+  var prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    msg.textContent = "Erreur de shader : " + gl.getProgramInfoLog(prog);
+    return;
+  }
+  gl.useProgram(prog);
+  var aPos = gl.getAttribLocation(prog, "aPos");
+  var aNor = gl.getAttribLocation(prog, "aNor");
+  var aCol = gl.getAttribLocation(prog, "aCol");
+  var uVP = gl.getUniformLocation(prog, "uVP");
+  var uOeil = gl.getUniformLocation(prog, "uOeil");
+  var uLum = gl.getUniformLocation(prog, "uLum");
+  var uAmp = gl.getUniformLocation(prog, "uAmp");
+  var uSol = gl.getUniformLocation(prog, "uSol");
+  var uBrume = gl.getUniformLocation(prog, "uBrume");
+  var uPortee = gl.getUniformLocation(prog, "uPortee");
+  var uAtlas = gl.getUniformLocation(prog, "uAtlas");
+  var uAtlasMat = gl.getUniformLocation(prog, "uAtlasMat");
+  var uNuit = gl.getUniformLocation(prog, "uNuit");
+  var uOmbres = gl.getUniformLocation(prog, "uOmbres");
+  var aDetail = gl.getAttribLocation(prog, "aDetail");
+  var uPasse = gl.getUniformLocation(prog, "uPasse");
+  var uHaut = gl.getUniformLocation(prog, "uHaut"), uBas = gl.getUniformLocation(prog, "uBas");
+  var uPixel = gl.getUniformLocation(prog, "uPixel"), uPhase = gl.getUniformLocation(prog, "uPhase");
+  var uDroite = gl.getUniformLocation(prog, "uDroite"), uVerticale = gl.getUniformLocation(prog, "uVerticale");
+  var uChamp = gl.getUniformLocation(prog, "uChamp");
+  var uAvant = gl.getUniformLocation(prog, "uAvant"), uCap = gl.getUniformLocation(prog, "uCap");
+  var vboCiel = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vboCiel);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LEQUAL); // les ombres coplanaires, émises après le sol, remplacent sa couleur
+  // Pas de back-face culling : les empreintes OSM arrivent dans les deux sens de
+  // rotation, et les faces horizontales disparaissaient selon l'orientation.
+  gl.disable(gl.CULL_FACE);
+
+  /* ------------------------------------------------------------- utilitaires */
+  function mul(a, b) {                       // a et b en colonne-major (comme WebGL)
+    var o = new Float32Array(16), i, j, k;
+    for (j = 0; j < 4; j++) {
+      for (i = 0; i < 4; i++) {
+        var s = 0;
+        for (k = 0; k < 4; k++) s += a[k * 4 + i] * b[j * 4 + k];
+        o[j * 4 + i] = s;
+      }
+    }
+    return o;
+  }
+  function perspective(fovy, aspect, near, far) {
+    var f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
+    return new Float32Array([
+      f / aspect, 0, 0, 0,
+      0, f, 0, 0,
+      0, 0, (far + near) * nf, -1,
+      0, 0, 2 * far * near * nf, 0
+    ]);
+  }
+  function regarde(oeil, cible, haut) {      // lookAt en colonne-major
+    var zx = oeil[0] - cible[0], zy = oeil[1] - cible[1], zz = oeil[2] - cible[2];
+    var l = Math.hypot(zx, zy, zz) || 1;
+    zx /= l; zy /= l; zz /= l;
+    var xx = haut[1] * zz - haut[2] * zy, xy = haut[2] * zx - haut[0] * zz,
+        xz = haut[0] * zy - haut[1] * zx;
+    l = Math.hypot(xx, xy, xz) || 1;
+    xx /= l; xy /= l; xz /= l;
+    var yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+    return new Float32Array([
+      xx, yx, zx, 0,
+      xy, yy, zy, 0,
+      xz, yz, zz, 0,
+      -(xx * oeil[0] + xy * oeil[1] + xz * oeil[2]),
+      -(yx * oeil[0] + yy * oeil[1] + yz * oeil[2]),
+      -(zx * oeil[0] + zy * oeil[1] + zz * oeil[2]),
+      1
+    ]);
+  }
+
+  /* --------------------------------------------------------------- la palette */
+  // Couleurs de façade, dans l'ordre utilisé par l'extracteur (0 = basse, 3 = pierre)
+  var FACADES = [
+    [0.82, 0.75, 0.63],   // 0 : enduit crème des maisons basses
+    [0.88, 0.83, 0.72],   // 1 : pierre de Caen
+    [0.71, 0.67, 0.59],   // 2 : immeuble haut, enduit gris-beige
+    [0.91, 0.87, 0.78],   // 3 : monument (pierre)
+    [0.56, 0.38, 0.28],   // 4 : colombage / brique
+    [0.58, 0.60, 0.62]    // 5 : gris industriel
+  ];
+  var TOIT = [0.25, 0.28, 0.34];          // ardoise
+  var PAVE = [0.53, 0.51, 0.47];         // pavés des places
+  /* Couleurs de façade par matériau (indice m des tuiles) : la pierre de Caen
+     n'est pas de l'enduit, la brique n'est pas du béton. */
+  var PAL_MAT = [
+    [0.86, 0.82, 0.74],   // 0 enduit crème
+    [0.91, 0.85, 0.71],   // 1 pierre de Caen
+    [0.62, 0.38, 0.30],   // 2 brique
+    [0.66, 0.67, 0.66],   // 3 béton
+    [0.55, 0.42, 0.31],   // 4 bois
+    [0.52, 0.58, 0.62],   // 5 métal / verre
+    [0.88, 0.86, 0.80]    // 6 colombage
+  ];
+  /* Couvertures (indice rt) : l'ardoise domine à Rouen, la tuile est minoritaire. */
+  var PAL_TOIT = [
+    [0.25, 0.28, 0.34],   // 0 ardoise
+    [0.55, 0.30, 0.22],   // 1 tuile terre cuite
+    [0.55, 0.57, 0.60],   // 2 zinc
+    [0.36, 0.52, 0.44],   // 3 cuivre
+    [0.48, 0.48, 0.47],   // 4 béton
+    [0.55, 0.45, 0.28]    // 5 chaume
+  ];
+  var HERBE = [0.27, 0.39, 0.19], FORET = [0.14, 0.26, 0.13],
+      SPORT = [0.34, 0.48, 0.24], PARKING = [0.19, 0.20, 0.22],
+      TRONC = [0.30, 0.22, 0.15], HOUPPIER = [0.20, 0.36, 0.16],
+      FEU = [0.72, 0.20, 0.16];
+  var EAU = [0.055, 0.215, 0.235];
+  var SOL = [0.30, 0.31, 0.30];
+
+  var MATIERES = [
+    {nom:"enduit", m:[0.6,0.6], c:[224,216,198], v:0.03},
+    {nom:"calcaire", m:[0.45,0.30], c:[232,225,207], v:0.05},
+    {nom:"brique", m:[0.232,0.154], c:[161,91,69], v:0.07},
+    {nom:"beton", m:[1.2,0.6], c:[177,178,171], v:0.03},
+    {nom:"ardoise", m:[0.3,0.22], c:[66,76,88], v:0.05},
+    {nom:"tuile", m:[0.168,0.095], c:[160,98,72], v:0.05},
+    {nom:"zinc", m:[0.43,1.2], c:[151,162,169], v:0.02},
+    {nom:"bois", m:[0.16,1.2], c:[88,66,49], v:0.04}
+  ];
+  var PAR_TYPE = [0,0,0,1,1,2,1,0,7,3];
+  function matiereBatiment(bt, ep, cl) {
+    bt = bt >= 1 && bt <= 9 ? bt : 7;
+    if (cl === 1) return 8; // bois + remplissage enduit dans le shader
+    if (ep >= 1960 && ep <= 1989 && [1,2,3,5,6,7,9].indexOf(bt)>=0) return 3;
+    if (ep >= 1850 && ep <= 1939 && [1,2,3,5,7].indexOf(bt)>=0) return 2;
+    return PAR_TYPE[bt];
+  }
+  function fabriqueAtlasMatieres() {
+    var cvm=document.createElement("canvas"); cvm.width=cvm.height=512;
+    var ctx=cvm.getContext("2d");
+    function couleur(c,k) { return "rgb("+c.map(function(v){return Math.round(v*k);}).join(",")+")"; }
+    MATIERES.forEach(function(m,i) {
+      var ox=(i%4)*128, oy=Math.floor(i/4)*256, c=m.c;
+      ctx.fillStyle=couleur(c,1); ctx.fillRect(ox,oy,128,256);
+      if (i===0) { // enduit : patine large, sans grain sub-5 cm
+        for(var y=0;y<256;y+=32) for(var x=0;x<128;x+=32) {
+          ctx.fillStyle=couleur(c,1+m.v*Math.sin((x+y)*0.11)); ctx.fillRect(ox+x,oy+y,32,32);
+        }
+      } else if (i===2) {
+        // Deux assises, joint de 12 mm fondu dans la teinte moyenne.
+        ctx.fillStyle=couleur(c,1+m.v);ctx.fillRect(ox,oy,128,128);
+        ctx.fillStyle=couleur(c,1-m.v);ctx.fillRect(ox,oy+128,128,128);
+        ctx.fillStyle=couleur(c,0.91);ctx.fillRect(ox,oy+124,128,8);
+        ctx.fillStyle=couleur(c,0.91);ctx.fillRect(ox+62,oy+128,8,128);
+      } else if (i===1 || i===3 || i===4 || i===5) {
+        // Une cellule représente exactement un bloc, panneau ou pureau.
+        ctx.fillStyle=couleur(c,1+m.v);ctx.fillRect(ox+4,oy+4,120,248);
+        ctx.fillStyle=couleur(c,i===3?0.84:0.87);
+        ctx.fillRect(ox,oy+246,128,10);
+        if(i===3)ctx.fillRect(ox+122,oy,6,256);
+        if(i===5){ctx.fillStyle=couleur(c,1-m.v);ctx.fillRect(ox+6,oy+28,116,24);}
+      } else if(i===6 || i===7) {
+        // Zinc et bois : bandes longitudinales continues, sans raccord en y.
+        ctx.fillStyle=couleur(c,1-m.v);ctx.fillRect(ox,oy,20,256);
+        ctx.fillStyle=couleur(c,1+m.v);ctx.fillRect(ox+20,oy,88,256);
+        ctx.fillStyle=couleur(c,1-m.v);ctx.fillRect(ox+108,oy,20,256);
+      }
+    });
+    var tex=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,tex);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,cvm);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    return tex;
+  }
+  var ATLAS_MAT=fabriqueAtlasMatieres(), nbMateriaux=0, nbDetails=0, nbMobilier=0, nbBordures=0, nbPassages=0;
+
+  /* ----------------------------------------------------------- géométrie ville */
+  var TUILES = {};        // "col,row" -> données
+  var MONDE = {cases:[], monuments:null, selection:null};
+
+  function tuileURL(col, row) {
+    return BASE + "/apps/rouen/tuiles/t_" + col + "_" + row + ".json";
+  }
+
+  var LIEU = null;
+  (function () {
+    if (!CLE) return;
+    fetch(BASE + "/a/" + CLE + "/kv/rouenlieu", { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (o) {
+        if (o && typeof o.x === "number" && typeof o.z === "number"
+            && (Date.now() / 1000 - (o.ts || 0)) < 600) LIEU = o;
+      }).catch(function () {});
+  }());
+
+  function chargeCommerces(cb) {
+    fetch(BASE + "/apps/rouen/commerces.json", { cache: "force-cache" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { COMMERCES = d; cb(); })
+      .catch(function () { COMMERCES = null; cb(); });
+  }
+
+  // ---- atlas d'enseignes : 64 cases de 128x32 dans une texture 512x512 ----
+  function fabriqueAtlas() {
+    var C = 4, L = 16;                        // 4 colonnes, 16 lignes
+    var cv2 = document.createElement("canvas");
+    cv2.width = 512; cv2.height = 512;
+    var g2 = cv2.getContext("2d");
+    g2.clearRect(0, 0, 512, 512);
+    var cellules = [], cellOf = [], parMarque = {}, parCat = {};
+
+    function cellule(texte, fond, sombre) {
+      var i = cellules.length;
+      if (i >= C * L) return -1;
+      var cx2 = (i % C) * 128, cy2 = Math.floor(i / C) * 32;
+      g2.fillStyle = fond;
+      g2.fillRect(cx2, cy2, 128, 32);
+      g2.fillStyle = sombre ? "rgba(0,0,0,.22)" : "rgba(255,255,255,.18)";
+      g2.fillRect(cx2, cy2, 128, 2);
+      g2.fillRect(cx2, cy2 + 30, 128, 2);
+      g2.fillStyle = sombre ? "#141414" : "#ffffff";
+      g2.textAlign = "center"; g2.textBaseline = "middle";
+      var taille = 15;
+      g2.font = "700 " + taille + "px Arial, Helvetica, sans-serif";
+      while (g2.measureText(texte).width > 118 && taille > 7) {
+        taille -= 1;
+        g2.font = "700 " + taille + "px Arial, Helvetica, sans-serif";
+      }
+      g2.fillText(texte, cx2 + 64, cy2 + 16);
+      cellules.push({ i: i, nom: texte });
+      return i;
+    }
+
+    if (COMMERCES && COMMERCES.liste) {
+      var liste = COMMERCES.liste;
+      // 1) les marques connues, par ordre d'apparition
+      for (var k = 0; k < liste.length && cellules.length < 40; k++) {
+        var e = liste[k], m = (e.m || "").replace(/\s+/g, " ").trim();
+        if (!m || parMarque[m.toLowerCase()] !== undefined) continue;
+        parMarque[m.toLowerCase()] = cellule(m.toUpperCase().slice(0, 18), rgb(e.col), lumineux(e.col));
+      }
+      // 2) une case générique par catégorie présente
+      var NOMS = { tabac: "TABAC", presse: "PRESSE", boulangerie: "BOULANGERIE", banque: "BANQUE",
+                   pharmacie: "PHARMACIE", alimentation: "ALIMENTATION", cafe: "CAFÉ", restaurant: "RESTAURANT",
+                   mode: "MODE", beaute: "BEAUTÉ", sante: "SANTÉ", service: "SERVICE", loisir: "LOISIRS",
+                   essence: "ESSENCE", hotel: "HÔTEL", autre: "COMMERCE" };
+      for (var nom in NOMS) {
+        var c = (COMMERCES.categories && COMMERCES.categories[nom] && COMMERCES.categories[nom].col)
+                || [0.4, 0.4, 0.42];
+        parCat[nom] = cellule(NOMS[nom], rgb(c), lumineux(c));
+      }
+      // 3) chaque commerce pointe vers sa case
+      for (var j = 0; j < liste.length; j++) {
+        var e2 = liste[j], mk = (e2.m || "").toLowerCase();
+        var cel = parMarque[mk];
+        if (cel === undefined) cel = parCat[e2.c];
+        if (cel === undefined) cel = parCat.autre;
+        cellOf[j] = cel === undefined ? 0 : cel;
+      }
+    }
+    function rgb(c) {
+      return "rgb(" + Math.round(c[0] * 255) + "," + Math.round(c[1] * 255) + "," + Math.round(c[2] * 255) + ")";
+    }
+    function lumineux(c) { return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2] > 0.62; }
+
+    var tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv2);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return { tex: tex, cellOf: cellOf, cellules: cellules, colonnes: C, lignes: L };
+  }
+
+  function chargeTuiles(cb) {
+    var faits = 0, err = 0;
+    for (var row = 0; row < 3; row++) {
+      for (var col = 0; col < 3; col++) {
+        (function (col, row) {
+          var k = col + "," + row;
+          fetch(tuileURL(col, row), { cache: "force-cache" })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (d) {
+              if (d) { TUILES[k] = d; } else { err++; }
+            })
+            .catch(function () { err++; })
+            .then(function () {
+              faits++;
+              if (faits === 9) cb(err);
+            });
+        }(col, row));
+      }
+    }
+  }
+
+  var HAUT = [0, 1, 0], BRIQUE = [0.53, 0.245, 0.165], PARC = [0.24, 0.34, 0.22];
+  var LIMITE = 21999; // sommets soumis, triangle du ciel compris
+
+  // Même hash que le shader, évalué une fois par empreinte, en coordonnées monde.
+  function hash21(x, z) {
+    function fract(t) { return t - Math.floor(t); }
+    var a = fract(x * 0.1031), b = fract(z * 0.1031);
+    var d = a * (b + 33.33) + b * (a + 33.33) + a * (a + 33.33);
+    return fract((a + b + 2*d) * (a + d));
+  }
+
+  // Balayage entre deux ordonnées de sommets consécutives. La règle pair/impair
+  // respecte les décrochements, les deux orientations OSM et les îles du fleuve.
+  function sections(anneaux, y) {
+    var coupes = [];
+    anneaux.forEach(function (points) {
+      var a = points[points.length - 1];
+      points.forEach(function (b) {
+        if ((a[1] > y) !== (b[1] > y)) {
+          var pente = (b[0] - a[0]) / (b[1] - a[1]);
+          coupes.push({ x: a[0] + (y-a[1])*pente, pente: pente });
+        }
+        a = b;
+      });
+    });
+    return coupes.sort(function (a,b) { return a.x-b.x; });
+  }
+
+  function bandes(anneaux, niveaux, visite) {
+    niveaux.sort(function (a,b) { return a-b; });
+    for (var j=1; j<niveaux.length; j++) {
+      var bas = niveaux[j-1], haut = niveaux[j], demi = (haut-bas)/2;
+      if (demi < 0.00001) continue;
+      var xs = sections(anneaux, bas+demi);
+      for (var k=1; k<xs.length; k+=2) {
+        var g = xs[k-1], d = xs[k];
+        visite(bas, haut, g.x-demi*g.pente, d.x-demi*d.pente,
+                          g.x+demi*g.pente, d.x+demi*d.pente);
+      }
+    }
+  }
+
+  function empreinte(emp, h, type, mat, toit, bt, ep, cl, cc) {
+    var pts = [], minX=Infinity, maxX=-Infinity, minZ=Infinity, maxZ=-Infinity;
+    for (var i=0; i<emp.length; i+=2) {
+      var x=emp[i], z=emp[i+1], dernier=pts[pts.length-1];
+      if (dernier && x===dernier[0] && z===dernier[1]) continue;
+      pts.push([x,z]);
+      minX=Math.min(minX,x); maxX=Math.max(maxX,x);
+      minZ=Math.min(minZ,z); maxZ=Math.max(maxZ,z);
+    }
+    if (pts.length && pts[0][0]===pts[pts.length-1][0] && pts[0][1]===pts[pts.length-1][1]) pts.pop();
+    if (pts.length<3 || maxX-minX>140 || maxZ-minZ>140 || !(h>0 && h<=90)) return null;
+
+    // Rectangle orienté d'aire minimale parmi les directions des murs.
+    var aire=Infinity, ux, uz, cx, cz, L, W;
+    pts.forEach(function (a,i) {
+      var b=pts[(i+1)%pts.length], dx=b[0]-a[0], dz=b[1]-a[1], lg=Math.hypot(dx,dz);
+      dx/=lg; dz/=lg;
+      var u0=Infinity, u1=-Infinity, v0=Infinity, v1=-Infinity;
+      pts.forEach(function (p) {
+        var u=p[0]*dx+p[1]*dz, v=-p[0]*dz+p[1]*dx;
+        u0=Math.min(u0,u); u1=Math.max(u1,u); v0=Math.min(v0,v); v1=Math.max(v1,v);
+      });
+      var surface=(u1-u0)*(v1-v0);
+      if (surface>=aire) return;
+      aire=surface;
+      cx=((u0+u1)*dx-(v0+v1)*dz)/2; cz=((u0+u1)*dz+(v0+v1)*dx)/2;
+      L=Math.max(u1-u0,v1-v0)/2; W=Math.min(u1-u0,v1-v0)/2;
+      ux=u1-u0>=v1-v0 ? dx : -dz; uz=u1-u0>=v1-v0 ? dz : dx;
+      if (ux<0 || (ux===0 && uz<0)) { ux=-ux; uz=-uz; }
+    });
+    if (!(W>0.1 && L>0.1)) return null;
+    var graine=hash21(cx,cz), pente=h<=4.5 || type===3 ? 0 : Math.tan((32+6*graine)*Math.PI/180);
+    var id=matiereBatiment(bt,ep,cl), couleur=MATIERES[id===8?0:id].c.map(function(v){return v/255;});
+    if(cc && cc.length===3 && cc.every(function(v){return v>=0 && v<=255;})) couleur=cc.map(function(v){return v/255;});
+    var points=pts.map(function (p) {
+      var x=p[0]-cx, z=p[1]-cz;
+      var v=-x*uz+z*ux;
+      return [x*ux+z*uz, Math.abs(v)<0.00001 ? 0 : v];
+    });
+    var centre=0, demi=0;
+    if (pente) {
+      // Marges sur les trois sections de la souche pour asseoir les quatre coins.
+      var axe=sections([points],0), gauche=sections([points],-0.4), droite=sections([points],0.4);
+      for (var a=1; a<axe.length; a+=2) for (var b=1; b<gauche.length; b+=2) {
+        for (var c=1; c<droite.length; c+=2) {
+          var g=Math.max(axe[a-1].x,gauche[b-1].x,droite[c-1].x)+0.4;
+          var d=Math.min(axe[a].x,gauche[b].x,droite[c].x)-0.4;
+          if (d-g>2*demi && d-g>=0.81) { demi=(d-g)/2; centre=(d+g)/2; }
+        }
+      }
+      // Un contour OSM très effilé peut être moins large que la brique.
+      // Garder les centres sur le faîtage si deux souches distinctes y tiennent.
+      if (!demi) for (var i=1; i<axe.length; i+=2) {
+        var longueur=axe[i].x-axe[i-1].x;
+        if (longueur>0.80001 && longueur/2>demi) {
+          demi=longueur/2; centre=(axe[i].x+axe[i-1].x)/2;
+        }
+      }
+    }
+    return {x:cx,z:cz,ux:ux,uz:uz,L:L,W:W,h:h,pente:pente,points:points,
+            facade:couleur,toitC:MATIERES[toit===1?5:toit===2?6:4].c.map(function(v){return v/255;}),
+            materiau:id, toitMat:toit===1?5:toit===2?6:4, bt:bt||7, graine:graine,centre:centre,demi:demi};
+  }
+
+  function triangleCourt(a,b,c,n,col,mat,emet) {
+    function longueur2(p,q) { var x=q[0]-p[0], z=q[2]-p[2]; return x*x+z*z; }
+    var ab=longueur2(a,b), bc=longueur2(b,c), ca=longueur2(c,a);
+    if (Math.max(ab,bc,ca)<=2*40*40) { emet(a,b,c,n,col,mat); return; }
+    // Bissecter le plus grand côté en projection au sol, sans changer le plan.
+    if (bc>=ab && bc>=ca) { var p=a; a=b; b=c; c=p; }
+    else if (ca>=ab) { var q=b; b=a; a=c; c=q; }
+    var m=[(a[0]+b[0])/2,(a[1]+b[1])/2,(a[2]+b[2])/2];
+    triangleCourt(a,m,c,n,col,mat,emet); triangleCourt(m,b,c,n,col,mat,emet);
+  }
+
+  function construitBatiment(b, emet) {
+    function tri(a,d,e,n,col,mat,detail) { triangleCourt(a,d,e,n,col,mat,function(x,y,z,nn,co,ma){ emet(x,y,z,nn,co,ma,detail); }); }
+    var pts=b.points, som=b.h+b.W*b.pente, c=b.facade;
+    var toit=b.toitC||TOIT;
+    function monde(u,y,v) { return [b.x+u*b.ux-v*b.uz,y,b.z+u*b.uz+v*b.ux]; }
+    function hauteur(v) { return som-Math.abs(v)*b.pente; }
+    function pan(u,v) { return monde(u,hauteur(v),v); }
+    var sens=0;
+    pts.forEach(function (a,i) {
+      var d=pts[(i+1)%pts.length]; sens+=a[0]*d[1]-a[1]*d[0];
+    });
+    function mur(a,d,bas,ya,yd,col,fenetres) {
+      var du=d[0]-a[0], dv=d[1]-a[1], lg=Math.hypot(du,dv);
+      if (lg<0.00001) return;
+      var signe=fenetres && sens<0 ? -1 : 1;
+      var n=[signe*(dv*b.ux+du*b.uz)/lg,0,signe*(dv*b.uz-du*b.ux)/lg];
+      var p=monde(a[0],bas,a[1]), q=monde(d[0],bas,d[1]);
+      var r=monde(a[0],ya,a[1]), s=monde(d[0],yd,d[1]);
+      var detail=fenetres ? {x:p[0],z:p[2],ux:(q[0]-p[0])/lg,uz:(q[2]-p[2])/lg,id:b.materiau,bt:b.bt,h:b.h} : null;
+      tri(p,r,q,n,col,fenetres,detail); tri(q,r,s,n,col,fenetres,detail);
+    }
+    pts.forEach(function (a,i) {
+      var d=pts[(i+1)%pts.length];
+      if (b.pente && a[1]*d[1]<0) {
+        var f=a[1]/(a[1]-d[1]), m=[a[0]+f*(d[0]-a[0]),0];
+        mur(a,m,0,hauteur(a[1]),som,c,1); mur(m,d,0,som,hauteur(d[1]),c,1);
+      } else mur(a,d,0,hauteur(a[1]),hauteur(d[1]),c,1);
+    });
+    var niveaux=pts.map(function (p) { return p[1]; });
+    if (b.pente) niveaux.push(0);
+    bandes([pts],niveaux,function (v0,v1,g0,d0,g1,d1) {
+      var k=(v0+v1>0 ? 1 : -1)*b.pente, lg=Math.hypot(1,k);
+      var n=[-b.uz*k/lg,1/lg,b.ux*k/lg];
+      var a=pan(g0,v0), d=pan(d0,v0), e=pan(d1,v1), f=pan(g1,v1);
+      var toitDetail={id:b.toitMat,toit:true,x:b.x,z:b.z,ux:b.ux,uz:b.uz};
+      if (d0-g0>0.00001) tri(a,e,d,n,toit,15,toitDetail);
+      if (d1-g1>0.00001) tri(a,f,e,n,toit,15,toitDetail);
+    });
+    // Détails sur un mur réel proche : linteau, appui, volets ou garde-corps.
+    if(Math.hypot(b.x-cam.x,b.z-cam.z)<60 && nbDetails<200) {
+      var best=null, length=0;
+      pts.forEach(function(a,i){var d=pts[(i+1)%pts.length], l=Math.hypot(d[0]-a[0],d[1]-a[1]);
+        if(l>length){length=l;best=[a,d];}});
+      if(best && length>2.65 && b.h>=3) {
+        var a=best[0],d=best[1], ux=(d[0]-a[0])/length,uz=(d[1]-a[1])/length;
+        var nx=uz*b.ux+ux*b.uz,nz=uz*b.uz-ux*b.ux;
+        function P(u,y){return monde(a[0]+ux*u,y,a[1]+uz*u).map(function(v,i){return i===0?v+nx*0.025:i===2?v+nz*0.025:v;});}
+        function plaque(l,r,bas,haut,couleur,mat){
+          var A=P(l,bas),B=P(r,bas),C=P(r,haut),D=P(l,haut);
+          emet(A,B,C,[nx,0,nz],couleur,mat); emet(A,C,D,[nx,0,nz],couleur,mat); nbDetails++;
+        }
+        var centre=Math.floor(length/2.65)*2.65/2, gauche=centre-0.525, droite=centre+0.525;
+        if(gauche>0.12 && droite<length-0.12){
+          plaque(gauche-0.12,droite+0.12,2.40,2.52,[0.76,0.73,0.68],1);
+          plaque(gauche-0.12,droite+0.12,0.83,0.95,[0.76,0.73,0.68],1);
+          if(b.bt===1){plaque(gauche-0.525,gauche,0.95,2.40,[88/255,66/255,49/255],18);
+            plaque(droite,droite+0.525,0.95,2.40,[88/255,66/255,49/255],18);}
+          if(b.bt===2 && b.h>=15) plaque(gauche-0.12,droite+0.12,0.95,1.35,[54/255,59/255,63/255],18);
+        }
+      }
+    }
+    if (!b.demi) return;
+    var nb=b.demi>2.6 && b.graine>0.55 ? 3 : 2;
+    var bas=som-0.4*b.pente, haut=bas+1.4;
+    for (var j=0; j<nb; j++) {
+      var bruit=b.graine*7+j*0.618;
+      var f=(j+0.32+0.36*(bruit-Math.floor(bruit)))/nb;
+      var x=b.centre-b.demi+j*0.8+f*(2*b.demi-(nb-1)*0.8);
+      var coins=[[x-0.4,-0.4],[x+0.4,-0.4],[x+0.4,0.4],[x-0.4,0.4]];
+      coins.forEach(function (a,i) { mur(a,coins[(i+1)%4],bas,haut,haut,BRIQUE,0); });
+      var p=coins.map(function (a) { return monde(a[0],haut,a[1]); });
+      tri(p[0],p[2],p[1],HAUT,BRIQUE); tri(p[0],p[3],p[2],HAUT,BRIQUE);
+    }
+  }
+
+  // Berges de la Seine et pointe de l'île Lacroix, simplifiées à 3 m depuis
+  // l'extrait OSM local. L'extracteur des tuiles ignore les relations multipolygones.
+  var SEINE = [
+    [
+      [-866.9,33.3], [-561.2,-107.0], [-318.6,-195.4], [-18.9,-313.7], [162.0,-369.0],
+      [160.9,-372.8], [195.3,-382.7], [196.4,-379.1], [339.6,-422.6], [340.8,-418.7],
+      [351.0,-421.6], [553.1,-489.4], [646.4,-550.4], [714.4,-618.0], [872.5,-851.8],
+      [1045.6,-1094.1], [452.7,-1028.1], [352.7,-908.9], [333.5,-882.1], [337.6,-877.9],
+      [192.7,-709.6], [127.6,-640.6], [122.9,-644.5], [74.0,-590.6], [75.7,-585.6],
+      [19.0,-519.8], [-21.0,-486.8], [-63.0,-461.3], [-182.0,-405.1], [-215.5,-394.2],
+      [-959.6,-70.6]
+    ],
+    [
+      [907.0,-1087.2], [901.1,-1089.3], [730.7,-836.5], [704.1,-789.1], [614.0,-682.4],
+      [557.7,-629.5], [501.7,-590.9], [364.9,-517.8], [225.9,-475.7], [172.4,-471.5],
+      [93.5,-446.1], [86.5,-449.2], [86.1,-459.0], [114.5,-486.2], [169.5,-552.9],
+      [710.4,-1110.8]
+    ]
+  ];
+  // Les tuiles mélangent natural=water et leisure=park. Premiers nœuds des trois
+  // bassins identifiés dans le PBF, indépendants de l'ordre de chargement.
+  var BASSINS = ["-44.7,524.5", "771.7,-399.1", "591.2,248.5"];
+
+  function TamponSommets() {
+    this.data=null;
+    this.taille=0;
+  }
+
+  TamponSommets.prototype.reserve=function (n) {
+    var debut=this.taille, fin=debut+n;
+    var capacite=this.data ? this.data.length : 0;
+    if (fin>capacite) {
+      capacite=Math.max(192,capacite);
+      while (capacite<fin) capacite*=2;
+      var data=new Float32Array(capacite);
+      if (debut) data.set(this.data.subarray(0,debut));
+      this.data=data;
+    }
+    this.taille=fin;
+    return debut;
+  };
+
+  function ajouter(data,i,p,n,c,mat) {
+    data[i]=p[0]; data[i+1]=p[1]; data[i+2]=p[2]; data[i+3]=0;
+    data[i+4]=n[0]; data[i+5]=n[1]; data[i+6]=n[2]; data[i+7]=0;
+    data[i+8]=c[0]; data[i+9]=c[1]; data[i+10]=c[2]; data[i+11]=mat||0;
+    data[i+12]=0; data[i+13]=0; data[i+14]=0; data[i+15]=0;
+  }
+
+  function triangle(dest,a,b,c,n,col,mat) {
+    var i=dest.reserve(48), data=dest.data;
+    ajouter(data,i,a,n,col,mat);
+    ajouter(data,i+16,b,n,col,mat);
+    ajouter(data,i+32,c,n,col,mat);
+  }
+
+  /* Lampadaire : un fût de 4,6 m et une tête lumineuse (mat 9, émissive la nuit).
+     Défini ici, au niveau du moteur : la boucle des rues l'appelle d'une autre portée. */
+  function lampadaire(x, z, dest) {
+    var t=0.075, h=4.5, GRIS=[0.30,0.31,0.33], tete=[0.66,0.64,0.58];
+    function q(a,b,c,n) { triangle(dest,a,b,c,n||HAUT,GRIS,0); }
+    // fût carré
+    q([x-t,0,z-t],[x+t,0,z-t],[x+t,h,z-t],[0,0,-1]);
+    q([x+t,0,z-t],[x+t,h,z-t],[x-t,h,z-t],[0,0,-1]);
+    q([x+t,0,z+t],[x-t,0,z+t],[x-t,h,z+t],[0,0,1]);
+    q([x+t,0,z+t],[x-t,h,z+t],[x+t,h,z+t],[0,0,1]);
+    q([x-t,0,z+t],[x-t,0,z-t],[x-t,h,z-t],[-1,0,0]);
+    q([x-t,0,z+t],[x-t,h,z-t],[x-t,h,z+t],[-1,0,0]);
+    q([x+t,0,z-t],[x+t,0,z+t],[x+t,h,z+t],[1,0,0]);
+    q([x+t,0,z-t],[x+t,h,z+t],[x+t,h,z-t],[1,0,0]);
+    // lanterne : petit volume, pas une plaque
+    var d=0.20, y0=h-0.02, y1=h+0.34;
+    function face(a,b,c,n) { triangle(dest,a,b,c,n,tete,9); }
+    face([x-d,y0,z-d],[x+d,y0,z-d],[x+d,y1,z-d],[0,0,-1]);
+    face([x-d,y0,z-d],[x+d,y1,z-d],[x-d,y1,z-d],[0,0,-1]);
+    face([x+d,y0,z+d],[x-d,y0,z+d],[x-d,y1,z+d],[0,0,1]);
+    face([x+d,y0,z+d],[x-d,y1,z+d],[x+d,y1,z+d],[0,0,1]);
+    face([x-d,y0,z+d],[x-d,y0,z-d],[x-d,y1,z-d],[-1,0,0]);
+    face([x-d,y0,z+d],[x-d,y1,z-d],[x-d,y1,z+d],[-1,0,0]);
+    face([x+d,y0,z-d],[x+d,y0,z+d],[x+d,y1,z+d],[1,0,0]);
+    face([x+d,y0,z-d],[x+d,y1,z+d],[x+d,y1,z-d],[1,0,0]);
+    face([x-d,y1,z-d],[x+d,y1,z-d],[x+d,y1,z+d],[0,1,0]);
+    face([x-d,y1,z-d],[x+d,y1,z+d],[x-d,y1,z+d],[0,1,0]);
+  }
+
+  /* Voiture garée : deux volumes et une ombre au sol. 26 triangles, pas de roues
+     séparées — à 10 m on lit une voiture, à 3 m on lit un bloc. C'est le prix
+     pour en mettre une trentaine sans exploser le budget de sommets. */
+  var TEINTES = [[0.62,0.63,0.64],[0.14,0.15,0.18],[0.36,0.15,0.14],[0.17,0.21,0.33],
+                 [0.66,0.65,0.60],[0.24,0.29,0.26],[0.30,0.32,0.36]];
+  var OMBRE = [0.075,0.080,0.090];
+
+  function voiture(x, z, ux, uz, dest) {
+    var g = hash21(x * 0.31 + 7.0, z * 0.57 + 3.0);
+    var col = TEINTES[(g * TEINTES.length) | 0];
+    var haut = [Math.min(0.95,col[0]*1.22), Math.min(0.95,col[1]*1.22), Math.min(0.95,col[2]*1.22)];
+    function P(a, y, b) { return [x + a*ux - b*uz, y, z + a*uz + b*ux]; }
+    function boite(a0, a1, b0, b1, y0, y1, coul) {
+      // normales orientées vers l'extérieur : une face sombre à contre-jour se lirait
+      // comme un trou et la voiture ressemblerait à une plaque blanche posée au sol
+      var ca = (a0 + a1) / 2, cb = (b0 + b1) / 2;
+      var coin = [[a0,b0],[a1,b0],[a1,b1],[a0,b1]];
+      for (var k = 0; k < 4; k++) {
+        var A = coin[k], B = coin[(k+1)%4];
+        var da = B[0]-A[0], db = B[1]-A[1], lq = Math.hypot(da,db) || 1;
+        var na = db/lq, nb = -da/lq;
+        if (na*((A[0]+B[0])/2-ca) + nb*((A[1]+B[1])/2-cb) < 0) { na = -na; nb = -nb; }
+        var n = [na*ux - nb*uz, 0, na*uz + nb*ux];
+        triangle(dest, P(A[0],y0,A[1]), P(A[0],y1,A[1]), P(B[0],y0,B[1]), n, coul, 0);
+        triangle(dest, P(B[0],y0,B[1]), P(A[0],y1,A[1]), P(B[0],y1,B[1]), n, coul, 0);
+      }
+      triangle(dest, P(a0,y1,b0), P(a1,y1,b0), P(a1,y1,b1), HAUT, coul, 0);
+      triangle(dest, P(a0,y1,b0), P(a1,y1,b1), P(a0,y1,b1), HAUT, coul, 0);
+    }
+    // même chose, mais le haut est resserré : un pavillon avec pare-brise et lunette
+    function trapeze(a0, a1, b0, b1, A0, A1, B0, B1, y0, y1, coul) {
+      var bas = [[a0,b0],[a1,b0],[a1,b1],[a0,b1]];
+      var haut = [[A0,B0],[A1,B0],[A1,B1],[A0,B1]];
+      for (var k = 0; k < 4; k++) {
+        var A = bas[k], B = bas[(k+1)%4], C = haut[(k+1)%4], D = haut[k];
+        var ux1 = P(B[0],y0,B[1]), ux2 = P(A[0],y0,A[1]), ux3 = P(D[0],y1,D[1]);
+        var v1 = ux1[0]-ux2[0], v2 = ux1[1]-ux2[1], v3 = ux1[2]-ux2[2];
+        var w1 = ux3[0]-ux2[0], w2 = ux3[1]-ux2[1], w3 = ux3[2]-ux2[2];
+        var nx = v2*w3 - v3*w2, ny = v3*w1 - v1*w3, nz = v1*w2 - v2*w1;
+        var lg = Math.hypot(nx,ny,nz) || 1;
+        triangle(dest, P(A[0],y0,A[1]), P(B[0],y0,B[1]), P(C[0],y1,C[1]), [nx/lg,ny/lg,nz/lg], coul, 0);
+        triangle(dest, P(A[0],y0,A[1]), P(C[0],y1,C[1]), P(D[0],y1,D[1]), [nx/lg,ny/lg,nz/lg], coul, 0);
+      }
+      triangle(dest, P(A0,y1,B0), P(A1,y1,B0), P(A1,y1,B1), HAUT, coul, 0);
+      triangle(dest, P(A0,y1,B0), P(A1,y1,B1), P(A0,y1,B1), HAUT, coul, 0);
+    }
+    triangle(dest,[x-2.05*ux+0.86*uz,0.135,z-2.05*uz-0.86*ux],
+                  [x+2.05*ux+0.86*uz,0.135,z+2.05*uz-0.86*ux],
+                  [x+2.05*ux-0.86*uz,0.135,z+2.05*uz+0.86*ux],[0,1,0],OMBRE,0);
+    triangle(dest,[x-2.05*ux+0.86*uz,0.135,z-2.05*uz-0.86*ux],
+                  [x+2.05*ux-0.86*uz,0.135,z+2.05*uz+0.86*ux],
+                  [x-2.05*ux-0.86*uz,0.135,z-2.05*uz+0.86*ux],[0,1,0],OMBRE,0);
+    boite(-2.02, 2.02, -0.84, 0.84, 0.20, 0.92, col);    // caisse
+    trapeze(-0.70, 1.10, -0.74, 0.74, -0.42, 0.78, -0.60, 0.60, 0.92, 1.44, haut);
+  }
+
+  var enseignesPosees = 0;
+
+  /* Enseigne : un rectangle plaqué sur la façade la plus proche de la boutique.
+     OSM donne le point du commerce ; on choisit le mur qui le regarde, et on plaque
+     la case d'atlas correspondante (nom + couleur de la marque) à 2,6 m du sol. */
+  function poserEnseigne(b, px, pz, cell, dest) {
+    if (!ATLAS || enseignesPosees >= 90 || cell < 0) return false;
+    var pts = b.points;
+    if (!pts || pts.length < 3) return false;
+    var rx = px - b.x, rz = pz - b.z;
+    var u = rx * b.ux + rz * b.uz, v = -rx * b.uz + rz * b.ux;
+    // le mur le plus proche de la boutique, pris sur le vrai contour OSM
+    var mur = null, dmin = 1e9;
+    for (var i = 0; i < pts.length; i++) {
+      var p1 = pts[i], p2 = pts[(i + 1) % pts.length];
+      var ex = p2[0] - p1[0], ev = p2[1] - p1[1];
+      var l2 = ex * ex + ev * ev;
+      if (l2 < 1.2) continue;                          // murs trop courts
+      var t = ((u - p1[0]) * ex + (v - p1[1]) * ev) / l2;
+      var tt = Math.max(0, Math.min(1, t));
+      var qx = p1[0] + ex * tt, qv = p1[1] + ev * tt;
+      var dd = Math.hypot(u - qx, v - qv);
+      if (dd < dmin) { dmin = dd; mur = { p1: p1, ex: ex, ev: ev, lg: Math.sqrt(l2), t: tt }; }
+    }
+    if (!mur || dmin > 14) return false;
+    var lg = mur.lg, dx = mur.ex / lg, dv = mur.ev / lg;
+    var large = Math.min(5.4, lg * 0.88);
+    if (large < 1.7) return false;
+    // normale tournée vers la rue : le point de vente est derrière le mur, donc
+    // l'extérieur est à l'opposé (le centre du bâti, lui, trompe sur les bâtiments en L)
+    var nx = dv, nv = -dx;
+    var qx0 = mur.p1[0] + dx * mur.t * lg, qv0 = mur.p1[1] + dv * mur.t * lg;
+    if (nx * (qx0 - u) + nv * (qv0 - v) < 0) { nx = -nx; nv = -nv; }
+    var s0 = Math.max(large / 2, Math.min(lg - large / 2, mur.t * lg));
+    var cx1 = mur.p1[0] + dx * s0 + nx * 0.12, cv1 = mur.p1[1] + dv * s0 + nv * 0.12;
+    // le texte se lit de gauche à droite quand on regarde la façade
+    var sens = (dx * nv - dv * nx) >= 0 ? 1 : -1;
+    var A  = [cx1 - dx * large / 2 * sens, cv1 - dv * large / 2 * sens];
+    var B  = [cx1 + dx * large / 2 * sens, cv1 + dv * large / 2 * sens];
+    var y0 = 2.58, y1 = y0 + 1.22;
+    var col = cell % ATLAS.colonnes, lig = Math.floor(cell / ATLAS.colonnes);
+    var du = 1 / ATLAS.colonnes, dv2 = 1 / ATLAS.lignes;
+    var u0 = col * du + 0.005, u1 = (col + 1) * du - 0.005;
+    var vhaut = lig * dv2 + 0.006, vbas = (lig + 1) * dv2 - 0.006;
+    var n = [nx * b.ux - nv * b.uz, 0, nx * b.uz + nv * b.ux];
+    function P(loc, y) {
+      return [b.x + loc[0] * b.ux - loc[1] * b.uz, y, b.z + loc[0] * b.uz + loc[1] * b.ux];
+    }
+    var A0 = P(A, y0), B0 = P(B, y0), B1 = P(B, y1), A1 = P(A, y1);
+    var i0 = dest.reserve(96), data = dest.data;
+    function sommet(Q, uu, vv, k) {
+      var o = i0 + k * 16;
+      data[o] = Q[0]; data[o + 1] = Q[1]; data[o + 2] = Q[2]; data[o + 3] = 0;
+      data[o + 4] = n[0]; data[o + 5] = n[1]; data[o + 6] = n[2]; data[o + 7] = 0;
+      data[o + 8] = 1; data[o + 9] = 1; data[o + 10] = 1; data[o + 11] = 12;
+      data[o + 12] = 0; data[o + 13] = uu; data[o + 14] = vv; data[o + 15] = 0;
+    }
+    sommet(A0, u0, vbas, 0); sommet(B0, u1, vbas, 1); sommet(B1, u1, vhaut, 2);
+    sommet(A0, u0, vbas, 3); sommet(B1, u1, vhaut, 4); sommet(A1, u0, vhaut, 5);
+    // la devanture, sous l'enseigne : c'est elle qui fait « boutique » au sol
+    var g0 = 0.22, g1 = 2.52;
+    var QA0 = P(A, g0), QB0 = P(B, g0), QB1 = P(B, g1), QA1 = P(A, g1);
+    var j0 = dest.reserve(96), dat2 = dest.data;
+    function vitre(Q, k) {
+      var o = j0 + k * 16;
+      dat2[o] = Q[0]; dat2[o + 1] = Q[1]; dat2[o + 2] = Q[2]; dat2[o + 3] = 0;
+      dat2[o + 4] = n[0]; dat2[o + 5] = n[1]; dat2[o + 6] = n[2]; dat2[o + 7] = 0;
+      dat2[o + 8] = 1; dat2[o + 9] = 1; dat2[o + 10] = 1; dat2[o + 11] = 13;
+      dat2[o + 12] = 0; dat2[o + 13] = 0; dat2[o + 14] = 0; dat2[o + 15] = 0;
+    }
+    vitre(QA0, 0); vitre(QB0, 1); vitre(QB1, 2);
+    vitre(QA0, 3); vitre(QB1, 4); vitre(QA1, 5);
+    if (window.__signes) {
+      window.__signes.push({x: A0[0], z: A0[2], nx: n[0], nz: n[2], lg: Math.round(large * 10) / 10,
+                            px: Math.round(px), pz: Math.round(pz), cas: cell,
+                            texte: (ATLAS.cellules[cell] || {}).nom});
+    }
+    return true;
+  }
+
+  /* --------------------------------------------------------------- ombres portées
+     Soleil réel de Rouen le 29 novembre à 15 h : azimut 212,3°, élévation 12,9°.
+     Une ombre vaut donc 1/tan(12,9°) = 4,36 fois la hauteur, dirigée vers le nord-est.
+     On ne projette que les murs, au sol, avec une opacité qui décroît : pas de shadow map. */
+  var SOLEIL = { dx: -0.534352, dz: -0.845262, allonge: 4.4, densite: 0.55 };
+  var Y_OMBRE = 0;               // au-dessus de la chaussée (0,11) et des trottoirs
+  var nbOmbres = 0;
+
+  function poseOmbres(cx, cz, rayon, celluleOmbre) {
+    var ox = -SOLEIL.dx * SOLEIL.allonge, oz = -SOLEIL.dz * SOLEIL.allonge;
+    var avantX=Math.sin(cam.dir), avantZ=Math.cos(cam.dir);
+    var avantY=cam.vue ? -34/40 : -0.55/40;
+    var norme=Math.hypot(avantX,avantY,avantZ);
+    avantX/=norme; avantY/=norme; avantZ/=norme;
+    var oeilY=cam.vue ? 74 : cam.hauteur;
+    function devant(x,z) { return (x-cx)*avantX-oeilY*avantY+(z-cz)*avantZ>0.6; }
+    var restants = 260;                  // plafond : ~1 560 sommets
+    var cases = MONDE.cases, proches = [];
+    // les plus proches d'abord : sinon le quota part aux bâtiments de l'horizon
+    for (var ci = 0; ci < cases.length; ci++) {
+      var g = cases[ci];
+      if (!g.maisons) continue;
+      for (var mi = 0; mi < g.maisons.length; mi++) {
+        var mb = g.maisons[mi], dist = Math.hypot(mb.x - cx, mb.z - cz);
+        if (mb.h < 5 || dist > 90) continue;
+        proches.push([dist, mb]);
+      }
+    }
+    proches.sort(function (a, b) { return a[0] - b[0]; });
+    for (var bi = 0; bi < proches.length && restants > 0; bi++) {
+      {
+        var b2 = proches[bi][1];
+        var pts = b2.points;
+        if (!pts || pts.length < 3) continue;
+        var pas = pts.length > 12 ? Math.ceil(pts.length / 9) : 1;
+        var hh = b2.h;
+        for (var k = 0; k < pts.length && restants > 0; k += pas) {
+          var p1 = pts[k], p2 = pts[(k + 1) % pts.length];
+          var ax = b2.x + p1[0] * b2.ux - p1[1] * b2.uz, az = b2.z + p1[0] * b2.uz + p1[1] * b2.ux;
+          var bx = b2.x + p2[0] * b2.ux - p2[1] * b2.uz, bz = b2.z + p2[0] * b2.uz + p2[1] * b2.ux;
+          // deux sommets d'ombre : le pied du mur et le pied de l'ombre au sol
+          var eax = ax + ox * hh, eaz = az + oz * hh;
+          var ebx = bx + ox * hh, ebz = bz + oz * hh;
+          // Le plan proche ne doit jamais couper un triangle d'ombre.
+          if (!devant(ax,az) || !devant(bx,bz) || !devant(eax,eaz) || !devant(ebx,ebz)) continue;
+          var midx=(ax+bx+eax+ebx)/4, midz=(az+bz+eaz+ebz)/4;
+          var rayonOmbre=Math.max(Math.hypot(ax-midx,az-midz),Math.hypot(bx-midx,bz-midz),
+              Math.hypot(eax-midx,eaz-midz),Math.hypot(ebx-midx,ebz-midz));
+          var dst=celluleOmbre(midx,midz,rayonOmbre);
+          function contient(px,pz,A,B,C) {
+            var s1=(B[0]-A[0])*(pz-A[1])-(B[1]-A[1])*(px-A[0]);
+            var s2=(C[0]-B[0])*(pz-B[1])-(C[1]-B[1])*(px-B[0]);
+            var s3=(A[0]-C[0])*(pz-C[1])-(A[1]-C[1])*(px-C[0]);
+            return (s1>=0&&s2>=0&&s3>=0)||(s1<=0&&s2<=0&&s3<=0);
+          }
+          if(contient(cx,cz,[ax,az],[bx,bz],[ebx,ebz]) ||
+             contient(cx,cz,[ax,az],[ebx,ebz],[eax,eaz])) continue;
+          var i0=dst.reserve(96), d=dst.data;
+          // Même plan que le sol de fond : l'ombre opaque est émise après lui.
+          // Routes, bordures et passages gardent leur propre relief au-dessus.
+          var yy = Y_OMBRE;
+          function ptsv(o, x, z, al) {
+            d[o] = x; d[o + 1] = yy; d[o + 2] = z; d[o + 3] = 0;
+            d[o + 4] = 0; d[o + 5] = 1; d[o + 6] = 0; d[o + 7] = 0;
+            d[o + 8] = 0.30; d[o + 9] = 0.31; d[o + 10] = 0.30; d[o + 11] = 14;
+            d[o + 12] = al; d[o + 13] = 0; d[o + 14] = 0; d[o + 15] = 0;
+          }
+          var d0 = SOLEIL.densite, d1 = SOLEIL.densite * 0.22;
+          ptsv(i0,      ax, az, d0); ptsv(i0 + 16, bx, bz, d0); ptsv(i0 + 32, ebx, ebz, d1);
+          ptsv(i0 + 48, ax, az, d0); ptsv(i0 + 64, ebx, ebz, d1); ptsv(i0 + 80, eax, eaz, d1);
+          restants--;
+          nbOmbres++;
+        }
+      }
+    }
+    return null;
+  }
+
+  function bornes() { return [Infinity,Infinity,-Infinity,-Infinity]; }
+
+  function etend(b,x,z) {
+    b[0]=Math.min(b[0],x); b[1]=Math.min(b[1],z);
+    b[2]=Math.max(b[2],x); b[3]=Math.max(b[3],z);
+  }
+
+  function horsZone(b,x,z,r) {
+    return x-b[2]>r || b[0]-x>r || z-b[3]>r || b[1]-z>r;
+  }
+
+  function prepareRoutes(d) {
+    var routes=[];
+    d.r.forEach(function (p,i) {
+      var demi=(d.lw[i]||7)/2, bord=demi+1.4;
+      var g=[-bord,demi,0], dr=[bord,demi,0];
+      for (var j=2; j<p.length; j+=2) {
+        var ax=p[j-2], az=p[j-1], dx=p[j]-ax, dz=p[j+1]-az, lg=Math.hypot(dx,dz);
+        if (lg<0.5 || lg>160) continue;
+        routes.push({ax:ax,az:az,dx:dx,dz:dz,nx:-dz/lg,nz:dx/lg,
+                     nb:Math.ceil(lg/36),lg:lg,bord:bord,g:g,dr:dr});
+      }
+    });
+    return routes;
+  }
+
+  function prepareTuile(d) {
+    var bornesRoutes=bornes(), bornesBatiments=bornes();
+    d.r.forEach(function (p) {
+      for (var i=0; i<p.length; i+=2) etend(bornesRoutes,p[i],p[i+1]);
+    });
+    d.b.forEach(function (p) { etend(bornesBatiments,p[0],p[1]); });
+    function versSurface(pg, genre) {
+      var pts=[], b=bornes();
+      for (var i=0; i<pg.length; i+=2) {
+        pts.push([pg[i],pg[i+1]]);
+        etend(b,pg[i],pg[i+1]);
+      }
+      return {anneaux:[pts],bornes:b,eau:genre===null,genre:genre};
+    }
+    var surfaces=d.e.map(function (pg) {
+      return versSurface(pg, BASSINS.indexOf(pg[0]+','+pg[1])>=0 ? null : 0);
+    });
+    (d.v||[]).forEach(function (pg, i) { surfaces.push(versSurface(pg, (d.vt && d.vt[i]) || 0)); });
+    (d.pk||[]).forEach(function (pg) { surfaces.push(versSurface(pg, 3)); });
+    return {routes:null,bornesRoutes:bornesRoutes,surfaces:surfaces,
+            bornesBatiments:bornesBatiments,modeles:new Array(d.b.length)};
+  }
+
+  function bandeRoute(dest,r,k) {
+    var t0=k/r.nb, t1=(k+1)/r.nb, bx=r.bord*r.nx, bz=r.bord*r.nz;
+    var x0=r.ax+t0*r.dx, z0=r.az+t0*r.dz, x1=r.ax+t1*r.dx, z1=r.az+t1*r.dz;
+    var a=[x0-bx,0.11,z0-bz], b=[x1-bx,0.11,z1-bz];
+    var c=[x1+bx,0.11,z1+bz], e=[x0+bx,0.11,z0+bz];
+    var i=dest.reserve(96), data=dest.data;
+    ajouter(data,i,a,HAUT,r.g,2); ajouter(data,i+16,b,HAUT,r.g,2); ajouter(data,i+32,c,HAUT,r.dr,2);
+    ajouter(data,i+48,a,HAUT,r.g,2); ajouter(data,i+64,c,HAUT,r.dr,2); ajouter(data,i+80,e,HAUT,r.dr,2);
+    // distance le long de la rue, en mètres : les pointillés du shader restent alignés
+    var d0=k*r.lg/r.nb, d1=(k+1)*r.lg/r.nb;
+    data[i+12]=d0; data[i+28]=d0; data[i+44]=d1;
+    data[i+60]=d0; data[i+76]=d1; data[i+92]=d1;
+    // Bordures 0,14 x 0,30 m : face supérieure et face côté chaussée.
+    if (nbBordures<140) for(var side=-1;side<=1;side+=2) {
+      var lat=(r.g[1]+0.15)*side, inner=(r.g[1]-0.15)*side;
+      var A=[x0+lat*r.nx,0.14,z0+lat*r.nz], B=[x1+lat*r.nx,0.14,z1+lat*r.nz];
+      var C=[x1+inner*r.nx,0.14,z1+inner*r.nz], D=[x0+inner*r.nx,0.14,z0+inner*r.nz];
+      triangle(dest,A,B,C,HAUT,[177/255,178/255,171/255],16);
+      triangle(dest,A,C,D,HAUT,[177/255,178/255,171/255],16);
+      var E=[D[0],0.11,D[2]], F=[C[0],0.11,C[2]];
+      triangle(dest,D,C,F,HAUT,[77/255,89/255,99/255],16);
+      triangle(dest,D,F,E,HAUT,[77/255,89/255,99/255],16);
+      nbBordures++;
+    }
+  }
+
+  function construitMonuments() {
+    var tampon=new TamponSommets();
+    function monument(a,b,c,n,col,mat) { triangle(tampon,a,b,c,n,col,mat); }
+    function tri(a,b,c,n,col) { triangleCourt(a,b,c,n,col,n[1]===0 ? 1 : 0,monument); }
+    /* ---- les monuments, dessinés à la main : ce sont eux qui font dire
+       « c'est Rouen ». La cathédrale est à l'origine du repère (0,0). */
+    var PIERRE = [0.93, 0.89, 0.79];
+
+    function boite(bx, bz, demiX, demiZ, y0, y1, coul) {
+      var c4 = [[bx - demiX, bz - demiZ], [bx + demiX, bz - demiZ],
+                [bx + demiX, bz + demiZ], [bx - demiX, bz + demiZ]];
+      for (var k = 0; k < 4; k++) {
+        var a = c4[k], b = c4[(k + 1) % 4];
+        var dx = b[0] - a[0], dz = b[1] - a[1], lg = Math.hypot(dx, dz) || 1;
+        var nx = dz / lg, nz = -dx / lg;
+        if (nx * (a[0] - bx) + nz * (a[1] - bz) < 0) { nx = -nx; nz = -nz; }
+        tri([a[0], y0, a[1]], [a[0], y1, a[1]], [b[0], y0, b[1]], [nx, 0, nz], coul);
+        tri([b[0], y0, b[1]], [a[0], y1, a[1]], [b[0], y1, b[1]], [nx, 0, nz], coul);
+      }
+      tri([c4[0][0], y1, c4[0][1]], [c4[1][0], y1, c4[1][1]], [c4[2][0], y1, c4[2][1]],
+          [0, 1, 0], [0.35, 0.37, 0.43]);
+      tri([c4[0][0], y1, c4[0][1]], [c4[2][0], y1, c4[2][1]], [c4[3][0], y1, c4[3][1]],
+          [0, 1, 0], [0.35, 0.37, 0.43]);
+    }
+
+    function fleche(bx, bz, demi, y0, y1, coul) {
+      var sommet = [bx, y1, bz];
+      var c4 = [[bx - demi, bz - demi], [bx + demi, bz - demi],
+                [bx + demi, bz + demi], [bx - demi, bz + demi]];
+      for (var k = 0; k < 4; k++) {
+        var a = c4[k], b = c4[(k + 1) % 4];
+        tri([a[0], y0, a[1]], sommet, [b[0], y0, b[1]], [0, 1, 0], coul);
+      }
+    }
+
+    boite(0, 0, 16, 30, 0, 33, PIERRE);                 // nef
+    boite(0, 0, 15, 15, 0, 64, PIERRE);                 // tour lanterne
+    fleche(0, 0, 12, 64, 151, [0.34, 0.38, 0.45]);      // flèche, 151 m
+    boite(-186, 121, 8, 8, 0, 27, [0.86, 0.78, 0.66]);  // Gros-Horloge
+    fleche(-186, 121, 7, 27, 41, [0.30, 0.34, 0.40]);
+    return tampon;
+  }
+
+  var sommetsVille=new TamponSommets(), capaciteVille=0, permanents=null;
+  var tamponsSol=[], maillagesProches={}, tamponsProches=[];
+  var COINS_IMPOSTEUR=[-1,-1,1,-1,1,1,-1,-1,1,1,-1,1];
+
+  function copieVersVille(tampon) {
+    var taille=tampon ? tampon.taille : 0;
+    var debut=sommetsVille.reserve(taille);
+    if (taille) sommetsVille.data.set(tampon.data.subarray(0,taille),debut);
+    return {debut:debut/16,n:taille/16};
+  }
+
+  function imposteurs(maisons) {
+    var n=maisons.length*6, debut=sommetsVille.reserve(n*16);
+    var data=sommetsVille.data, i=debut;
+    maisons.forEach(function (b) {
+      var haut=b.W*b.pente, c=b.facade;
+      for (var k=0; k<COINS_IMPOSTEUR.length; k+=2, i+=16) {
+        data[i]=b.x; data[i+1]=b.h; data[i+2]=b.z; data[i+3]=haut;
+        data[i+4]=b.ux; data[i+5]=b.uz; data[i+6]=b.L; data[i+7]=b.W;
+        data[i+8]=c[0]; data[i+9]=c[1]; data[i+10]=c[2]; data[i+11]=b.graine;
+        data[i+12]=COINS_IMPOSTEUR[k]; data[i+13]=COINS_IMPOSTEUR[k+1];
+        data[i+14]=b.centre; data[i+15]=b.demi;
+      }
+    });
+    return {debut:debut/16,n:n};
+  }
+
+  function construitMonde(cx, cz, rayon) {
+    var groupes={}, cases=MONDE.cases, clefs=Object.keys(TUILES);
+    cases.length=0;
+    sommetsVille.taille=0;
+    var voituresPosees=0; nbBordures=0; nbPassages=0; nbMobilier=0;
+    // commerces réels (OSM) : on les range par cellule pour les plaquer sur les façades
+    var poisTri=[];
+    if (ATLAS && COMMERCES) {
+      enseignesPosees=0;
+      if (window.__signes) window.__signes.length=0;   // diagnostic : une liste par construction
+      Object.keys(TUILES).forEach(function (cle) {
+        var d=TUILES[cle], liste=d.poi;
+        if (!liste) return;
+        for (var i=0; i+2<liste.length; i+=3) {
+          var px=liste[i], pz=liste[i+1];
+          var dist=Math.hypot(px-cx,pz-cz);
+          if (dist>110) continue;                    // au-delà, une enseigne fait un pixel
+          poisTri.push([px,pz,liste[i+2],dist]);
+        }
+      });
+      poisTri.sort(function (a,b) { return a[3]-b[3]; });   // les plus proches d'abord
+    }
+    function cellule(x,z) {
+      var i=Math.floor(x/44), j=Math.floor(z/44), k=i+','+j;
+      var g=groupes[k];
+      if (!g) {
+        var index=cases.length;
+        var sol=tamponsSol[index] || (tamponsSol[index]=new TamponSommets());
+        sol.taille=0;
+        g=groupes[k]={cle:k,x:(i+0.5)*44,z:(j+0.5)*44,sol:sol,maisons:[],marge:64,haut:0};
+        cases.push(g);
+      }
+      return g;
+    }
+    function sol(a,b,c,col,mat) {
+      var g=cellule((a[0]+b[0]+c[0])/3,(a[2]+b[2]+c[2])/3);
+      triangle(g.sol,a,b,c,HAUT,col,mat);
+    }
+    // Carreaux de 40 m, ancrés en coordonnées monde pour éviter le glissement.
+    var portee=rayon+65;
+    for (var x=Math.floor((cx-portee)/40)*40; x<cx+portee; x+=40) {
+      for (var z=Math.floor((cz-portee)/40)*40; z<cz+portee; z+=40) {
+        if (Math.hypot(x+20-cx,z+20-cz)>portee+28) continue;
+        sol([x,0,z],[x+40,0,z],[x+40,0,z+40],SOL,5);
+        sol([x,0,z],[x+40,0,z+40],[x,0,z+40],SOL,5);
+      }
+    }
+    // même chose que sol(), mais avec la vraie normale du triangle : un houppier
+    // éclairé par le haut seulement fait une tache plate
+    function solN(a,b,c,col,mat) {
+      var g=cellule((a[0]+b[0]+c[0])/3,(a[2]+b[2]+c[2])/3);
+      var u1=b[0]-a[0], u2=b[1]-a[1], u3=b[2]-a[2];
+      var v1=c[0]-a[0], v2=c[1]-a[1], v3=c[2]-a[2];
+      var nx=u2*v3-u3*v2, ny=u3*v1-u1*v3, nz=u1*v2-u2*v1;
+      var lg=Math.hypot(nx,ny,nz)||1;
+      triangle(g.sol,a,b,c,[nx/lg,ny/lg,nz/lg],col,mat||0);
+    }
+    function surface(anneaux,y,col,mat) {
+      // Couper aux limites d'une grille de 32 m avant de trianguler.
+      var debut=Math.floor((cz-portee)/32)*32, fin=Math.ceil((cz+portee)/32)*32;
+      var niveaux=[];
+      anneaux.forEach(function (a) { a.forEach(function (p) {
+        if (p[1]>debut && p[1]<fin) niveaux.push(p[1]);
+      }); });
+      for (var z=debut; z<=fin; z+=32) niveaux.push(z);
+      bandes(anneaux,niveaux,function (v0,v1,g0,d0,g1,d1) {
+        var lo=Math.max(Math.min(g0,g1),cx-portee), hi=Math.min(Math.max(d0,d1),cx+portee);
+        for (var x=Math.floor(lo/32)*32; x<hi; x+=32) {
+          // Les côtés obliques peuvent entrer/sortir d'une case entre v0 et v1.
+          var limites=[0,1];
+          function coupe(a,b,l) { var t=(l-a)/(b-a); if (t>0 && t<1) limites.push(t); }
+          coupe(g0,g1,x); coupe(g0,g1,x+32); coupe(d0,d1,x); coupe(d0,d1,x+32);
+          limites.sort(function (a,b) { return a-b; });
+          function coins(t) {
+            var z=v0+(v1-v0)*t;
+            return [[Math.max(x,g0+(g1-g0)*t),y,z],[Math.min(x+32,d0+(d1-d0)*t),y,z]];
+          }
+          for (var j=1; j<limites.length; j++) {
+            if (limites[j]-limites[j-1]<0.000001) continue;
+            var a=coins(limites[j-1]), b=coins(limites[j]);
+            if (a[1][0]-a[0][0]>0.00001) sol(a[0],b[1],a[1],col,mat);
+            if (b[1][0]-b[0][0]>0.00001) sol(a[0],b[0],b[1],col,mat);
+          }
+        }
+      });
+    }
+    surface(SEINE,0.035,EAU,3);
+    clefs.forEach(function (cle) {
+      var d=TUILES[cle], tuile=d.preparee || (d.preparee=prepareTuile(d));
+      tuile.surfaces.forEach(function (s) {
+        if (horsZone(s.bornes,cx,cz,portee+32)) return;
+        if (s.eau) surface(s.anneaux, 0.05, EAU, 3);
+        else if (s.genre === 3) surface(s.anneaux, 0.035, PARKING, 4);
+        else if (s.genre === 1) surface(s.anneaux, 0.03, FORET, 4);
+        else if (s.genre === 2) surface(s.anneaux, 0.035, SPORT, 4);
+        else surface(s.anneaux, 0.025, HERBE, 4);
+      });
+      // ---- places pavées (marchés, parvis) ----
+      (d.sq||[]).forEach(function (pg) {
+        var anneau=[], proche=false;
+        for (var i=0; i<pg.length; i+=2) {
+          anneau.push([pg[i],pg[i+1]]);
+          if (Math.hypot(pg[i]-cx,pg[i+1]-cz)<portee) proche=true;
+        }
+        if (proche && anneau.length>3) surface([anneau], 0.045, PAVE, 7);
+      });
+      if (!horsZone(tuile.bornesRoutes,cx,cz,rayon+1)) {
+        var routes=tuile.routes || (tuile.routes=prepareRoutes(d));
+        // Une seule bande. Le shader reçoit la distance latérale en mètres.
+        routes.forEach(function (r) {
+          for (var k=0; k<r.nb; k++) {
+            var mx=r.ax+r.dx*(k+0.5)/r.nb, mz=r.az+r.dz*(k+0.5)/r.nb;
+            if (Math.hypot(mx-cx,mz-cz)>rayon) continue;
+            bandeRoute(cellule(mx,mz).sol,r,k);
+            // un lampadaire tous les deux tronçons, en alternance de trottoir
+            // voitures garées le long du trottoir, seulement là où on les voit
+            if (voituresPosees < 22 && Math.hypot(mx-cx, mz-cz) < 110) {
+              var gv = hash21(mx*0.21+1.7, mz*0.13+9.3);
+              if (gv > 0.44) {
+                var cotev = gv > 0.72 ? 1 : -1, latv = (r.bord - 2.35) * cotev;   // sur l'enrobé
+                voituresPosees++;
+                voiture(mx + latv*r.nx, mz + latv*r.nz, r.dx/r.lg, r.dz/r.lg,
+                        cellule(mx, mz).sol);
+              }
+            }
+            if ((k & 3) === 0 && Math.hypot(mx-cx, mz-cz) < 160) {
+              var cote=(k & 2) ? 1 : -1, lb=r.bord+1.1;
+              lampadaire(mx+lb*r.nx*cote, mz+lb*r.nz*cote, cellule(mx,mz).sol);
+            }
+          }
+        });
+      }
+      // Passages OSM : bandes de 0,50 m et intervalles de 0,50 m.
+      (d.cr||[]).forEach(function(q,i){
+        if(i%3!==0 || nbPassages>=16) return;
+        var x=q,z=d.cr[i+1],a=d.cr[i+2];
+        if(Math.hypot(x-cx,z-cz)>70) return;
+        var ux=Math.cos(a), uz=Math.sin(a), vx=-uz,vz=ux;
+        var largeur=6, routesCr=tuile.routes||[];
+        var ecartRue=Infinity;
+        routesCr.forEach(function(r){
+          var u=((x-r.ax)*r.dx+(z-r.az)*r.dz)/(r.lg*r.lg);
+          if(u<0||u>1)return;
+          var distance=Math.hypot(x-r.ax-u*r.dx,z-r.az-u*r.dz);
+          if(distance<ecartRue){ecartRue=distance;largeur=Math.min(6,r.g[1]*2);}
+        });
+        for(var k=-3;k<3;k++) {
+          var x0=x+ux*k, z0=z+uz*k, x1=x0+ux*0.5,z1=z0+uz*0.5;
+          var A=[x0-vx*largeur/2,0.12,z0-vz*largeur/2],B=[x1-vx*largeur/2,0.12,z1-vz*largeur/2];
+          var C=[x1+vx*largeur/2,0.12,z1+vz*largeur/2],D=[x0+vx*largeur/2,0.12,z0+vz*largeur/2];
+          sol(A,B,C,[232/255,229/255,216/255],17); sol(A,C,D,[232/255,229/255,216/255],17);
+        }
+        nbPassages++;
+      });
+      // Mobilier aux coordonnées OSM uniquement, une boîte à cinq faces par objet.
+      (d.fu||[]).forEach(function(q,i){
+        if(i%3!==0 || nbMobilier>=40) return;
+        var x=q,z=d.fu[i+1],t=d.fu[i+2], dist=Math.hypot(x-cx,z-cz);
+        if(dist>80 || [1,2,3,4,7,8,9].indexOf(t)<0) return;
+        var h={1:0.9,2:0.55,3:0.65,4:1.5,7:3.2,8:2.6,9:2.2}[t];
+        var dx=t===2?0.9:(t===3?0.225:0.13), dz=t===2?0.20:(t===3?0.225:0.13);
+        if(t===9) {dx=0.08; dz=0.08;} // repère de stationnement, sans abri inventé
+        var col=t===2?[88/255,66/255,49/255]:t===3?[0.16,0.27,0.19]:t===4?[0.90,0.72,0.12]:[0.34,0.36,0.38];
+        var A=[x-dx,0.14,z-dz],B=[x+dx,0.14,z-dz],C=[x+dx,0.14,z+dz],D=[x-dx,0.14,z+dz];
+        var E=[A[0],h,z-dz],F=[B[0],h,z-dz],G=[C[0],h,z+dz],H=[D[0],h,z+dz];
+        var dst=cellule(x,z).sol;
+        function quad(a,b,c,d){triangle(dst,a,b,c,HAUT,col,18);triangle(dst,a,c,d,HAUT,col,18);}
+        quad(A,B,F,E);quad(B,C,G,F);quad(C,D,H,G);quad(D,A,E,H);quad(E,F,G,H);
+        if(t===7) {
+          // Tête tricolore lisible sans petite géométrie de lampe.
+          var couleurs=[[0.72,0.20,0.16],[0.83,0.57,0.11],[0.18,0.46,0.24]];
+          couleurs.forEach(function(c,j){
+            var y0=h-0.48+j*0.16, y1=y0+0.15;
+            var U=[x-0.18,y0,z-dz-0.01],V=[x+0.18,y0,z-dz-0.01];
+            var W=[x+0.18,y1,z-dz-0.01],X=[x-0.18,y1,z-dz-0.01];
+            triangle(dst,U,V,W,[0,0,-1],c,18);triangle(dst,U,W,X,[0,0,-1],c,18);
+          });
+        }
+        nbMobilier++;
+      });
+      // ---- arbres isolés : houppier pyramidal, fût visible seulement de près
+      // ---- arbres : conifère en pyramide, feuillu en diamant (houppier arrondi)
+      (d.ar||[]).forEach(function (q) {
+        var ex=q[0], ez=q[1], dd=Math.hypot(ex-cx, ez-cz);
+        if (dd>110) return;                       // au-delà, un houppier est un pixel
+        var forme=q[2]||0, hautReel=q[3]||0;
+        var gr=Math.abs(Math.sin(ex*12.9898+ez*78.233))%1;
+        var col=[HOUPPIER[0]*(0.80+0.65*gr), HOUPPIER[1]*(0.80+0.65*gr), HOUPPIER[2]*(0.80+0.65*gr)];
+        if (forme === 2) col=[col[0]*1.15, col[1]*1.10, col[2]*0.85];   // arbuste plus clair
+        var total=hautReel>2 ? Math.min(hautReel, 22) : (7.0+gr*5.0);
+        var troncH;
+        if (dd < 9) {
+          troncH = Math.max(1.2, total * 0.45);     // à moins de 9 m, seule la tige est crédible
+        } else if (forme === 1) {                  // conifère : pyramide effilée
+          var hb=total*0.10, r=total*0.135;
+          troncH=hb;
+          var q1=[ex-r,hb,ez-r], q2=[ex+r,hb,ez-r], q3=[ex+r,hb,ez+r], q4=[ex-r,hb,ez+r];
+          var S=[ex,total,ez];
+          solN(q1,q2,S,col,0); solN(q2,q3,S,col,0); solN(q3,q4,S,col,0); solN(q4,q1,S,col,0);
+        } else {                                  // feuillu : deux étages, comme un vrai houppier
+          var rc=total*(forme===2 ? 0.33 : 0.255);
+          var yc=total*(forme===2 ? 0.46 : 0.58);
+          var hh=rc*0.75, hb2=rc*0.28;
+          troncH=Math.max(0.8, yc-hb2);
+          var etage=function (rayon, ybas, yhaut) {
+            var b1=[ex-rayon,ybas,ez-rayon], b2=[ex+rayon,ybas,ez-rayon],
+                b3=[ex+rayon,ybas,ez+rayon], b4=[ex-rayon,ybas,ez+rayon];
+            var sommet=[ex,yhaut,ez], dessous=[ex,ybas-0.12*rayon,ez];
+            solN(b1,b2,sommet,col,0); solN(b2,b3,sommet,col,0);
+            solN(b3,b4,sommet,col,0); solN(b4,b1,sommet,col,0);
+            solN(b2,b1,dessous,col,0); solN(b3,b2,dessous,col,0);
+            solN(b4,b3,dessous,col,0); solN(b1,b4,dessous,col,0);
+          };
+          etage(rc, yc - hb2, yc + hh);                       // étage bas, large
+          if (dd < 60) etage(rc * 0.58, yc + hh * 0.55, yc + hh * 1.45);  // étage haut, de près
+        }
+        if (dd<70) {                              // le fût ne se voit que de près
+          var t=0.15+total*0.010;
+          sol([ex-t,0,ez-t],[ex+t,0,ez-t],[ex+t,troncH,ez-t],TRONC,0);
+          sol([ex+t,0,ez-t],[ex+t,troncH,ez-t],[ex-t,troncH,ez-t],TRONC,0);
+        }
+      });
+      // ---- feux tricolores : fût et tête, à moins de 100 m
+      (d.sg||[]).forEach(function (q) {
+        var ex=q[0], ez=q[1];
+        if (Math.hypot(ex-cx, ez-cz)>100) return;
+        var t=0.10, h=3.4, GRIS=[0.55,0.56,0.55];
+        sol([ex-t,0,ez-t],[ex+t,0,ez-t],[ex+t,h,ez-t],GRIS,0);
+        sol([ex+t,0,ez-t],[ex+t,h,ez-t],[ex-t,h,ez-t],GRIS,0);
+        sol([ex-0.2,h,ez-0.2],[ex+0.2,h,ez-0.2],[ex+0.2,h+0.5,ez-0.2],FEU,0);
+        sol([ex+0.2,h,ez-0.2],[ex+0.2,h+0.5,ez-0.2],[ex-0.2,h+0.5,ez-0.2],FEU,0);
+      });
+      if (horsZone(tuile.bornesBatiments,cx,cz,rayon+140)) return;
+      d.b.forEach(function (p,i) {
+        // Le premier nœud permet d'écarter les empreintes hors zone avant préparation.
+        if (Math.abs(p[0]-cx)>rayon+140 || Math.abs(p[1]-cz)>rayon+140) return;
+        if (tuile.modeles[i]===undefined) tuile.modeles[i]=empreinte(p,d.h[i],d.c[i],
+              (d.m&&d.m[i])||0,(d.rt&&d.rt[i])||0,
+              (d.bt&&d.bt[i])||7,(d.ep&&d.ep[i])||0,(d.cl&&d.cl[i])||0,
+              d.cc ? d.cc.slice(i*3,i*3+3) : null);
+        var b=tuile.modeles[i];
+        if (!b || Math.hypot(b.x-cx,b.z-cz)>rayon) return;
+        var g=cellule(b.x,b.z);
+        g.maisons.push(b);
+        g.marge=Math.max(g.marge,Math.hypot(b.x-g.x,b.z-g.z)+Math.hypot(b.L,b.W));
+        g.haut=Math.max(g.haut,b.h+b.W*b.pente+1.4);
+      });
+    });
+
+    // À 175 m toute la cellule est incluse, même dans le rayon de 235 m.
+    // Rendre les tampons des cellules quittées disponibles avant de remplir les nouvelles.
+    function estProche(g) {
+      return g && g.maisons.length && Math.hypot(g.x-cx,g.z-cz)<175;
+    }
+    Object.keys(maillagesProches).forEach(function (cle) {
+      if (estProche(groupes[cle])) return;
+      tamponsProches.push(maillagesProches[cle]);
+      delete maillagesProches[cle];
+    });
+    if (!permanents) permanents=construitMonuments();
+    MONDE.monuments=copieVersVille(permanents);
+    // ---- enseignes : plaquées du plus proche au plus loin ----
+    if (poisTri.length) {
+      for (var ip=0; ip<poisTri.length && enseignesPosees<120; ip++) {
+        var poi=poisTri[ip];
+        // la boutique tombe souvent à cheval sur deux cellules : on regarde les voisines
+        var cles=[cellule(poi[0],poi[1]).cle, cellule(poi[0]+42,poi[1]).cle, cellule(poi[0]-42,poi[1]).cle,
+                  cellule(poi[0],poi[1]+42).cle, cellule(poi[0],poi[1]-42).cle];
+        var b=null, gc=null, aire=Infinity;
+        for (var ic=0; ic<cles.length; ic++) {
+          var g2=groupes[cles[ic]];
+          if (!g2 || !g2.maisons) continue;
+          for (var im=0; im<g2.maisons.length; im++) {
+            var m2=g2.maisons[im];
+            var rx=poi[0]-m2.x, rz=poi[1]-m2.z;
+            var uu=rx*m2.ux+rz*m2.uz, vv=-rx*m2.uz+rz*m2.ux;
+            // tolérance de 2,5 m : le point OSM est posé juste devant la façade
+            if (Math.abs(uu)<=m2.L+2.5 && Math.abs(vv)<=m2.W+2.5) {
+              var ar2=m2.L*m2.W;
+              if (ar2<aire) { aire=ar2; b=m2; gc=g2; }
+            }
+          }
+        }
+        if (b && poserEnseigne(b, poi[0], poi[1], ATLAS.cellOf[poi[2]] || 0, gc.sol)) {
+          enseignesPosees++;
+        }
+      }
+    }
+    nbOmbres = 0; nbMateriaux=0; nbDetails=0;
+    MONDE.ombres = poseOmbres(cx, cz, rayon, function(x,z,r){var g=cellule(x,z);g.marge=Math.max(g.marge,r+32);return g.sol;});
+    cases.forEach(function (g) {
+      g.sol=copieVersVille(g.sol);
+      g.loin=imposteurs(g.maisons);
+      var proche=null;
+      if (estProche(g)) {
+        proche=maillagesProches[g.cle];
+        if (!proche) {
+          proche=tamponsProches.pop() || new TamponSommets();
+          proche.taille=0; proche.nbMateriaux=0; proche.nbDetails=0;
+          function emet(a,b,c,n,col,mat,detail) {
+            var off=proche.taille; triangle(proche,a,b,c,n,col,mat);
+            if(detail) {
+              var pts=[a,b,c], dat=proche.data;
+              pts.forEach(function(p,j){var o=off+j*16+12;
+                var rx=p[0]-detail.x, rz=p[2]-detail.z;
+                dat[o]=rx*detail.ux+rz*detail.uz;
+                dat[o+1]=detail.toit ? -rx*detail.uz+rz*detail.ux : 0;
+                var btDetail=detail.bt===1 ? 1 : (detail.bt===2 && detail.h>=15 ? 2 : 0);
+                dat[o+2]=detail.id+btDetail*16; dat[o+3]=1;
+              });
+              if(mat===1) nbMateriaux++;
+            }
+          }
+          var avantMateriaux=nbMateriaux, avantDetails=nbDetails;
+          g.maisons.forEach(function (b) {
+            construitBatiment(b,emet);
+          });
+          proche.nbMateriaux=nbMateriaux-avantMateriaux;
+          proche.nbDetails=nbDetails-avantDetails;
+          maillagesProches[g.cle]=proche;
+        } else {
+          nbMateriaux+=proche.nbMateriaux||0;
+          nbDetails+=proche.nbDetails||0;
+        }
+      }
+      g.proche=copieVersVille(proche);
+      g.maisons=null;
+    });
+    gl.bindBuffer(gl.ARRAY_BUFFER,vboVille);
+    if (capaciteVille<sommetsVille.data.byteLength) {
+      capaciteVille=sommetsVille.data.byteLength;
+      gl.bufferData(gl.ARRAY_BUFFER,capaciteVille,gl.DYNAMIC_DRAW);
+    }
+    gl.bufferSubData(gl.ARRAY_BUFFER,0,sommetsVille.data.subarray(0,sommetsVille.taille));
+    MONDE.selection=null;
+  }
+
+  var vboVille=gl.createBuffer(), nSommets=0;
+
+  var vboIndices=gl.createBuffer(), indices=new Uint16Array(LIMITE);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,vboIndices);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,indices.byteLength,gl.DYNAMIC_DRAW);
+  // Une page de 65 535 sommets finit sur un triangle entier. Les indices 16 bits
+  // sont disponibles sur tous les GPU WebGL 1, quelle que soit la taille du VBO.
+  var PAGE=65535;
+
+  function selectionne(vp) {
+    // Six plans du champ réel (y compris en vue aérienne). Les plages sont
+    // contiguës dans le VBO et la sélection ne reconstruit aucune géométrie.
+    var plans=[];
+    for (var i=0; i<3; i++) for (var s=-1; s<=1; s+=2) {
+      var x=vp[3]+s*vp[i], y=vp[7]+s*vp[4+i], z=vp[11]+s*vp[8+i];
+      plans.push([x,y,z,vp[15]+s*vp[12+i],Math.hypot(x,z)]);
+    }
+    var visibles=MONDE.cases.filter(function (g) {
+      return plans.every(function (p) {
+        return p[0]*g.x+p[2]*g.z+p[3]+p[4]*g.marge+Math.max(0,p[1]*g.haut)>=0;
+      });
+    });
+    visibles.forEach(function (g) { g.distance=Math.hypot(g.x-cam.x,g.z-cam.z); });
+    visibles.sort(function (a,b) { return a.distance-b.distance; });
+    var total=3+MONDE.monuments.n;
+    visibles.forEach(function (g) {
+      g.actif=total+g.sol.n+g.loin.n<=LIMITE;
+      g.detail=false;
+      if (g.actif) total+=g.sol.n+g.loin.n;
+    });
+    visibles.forEach(function (g) {
+      var supplement=g.proche.n-g.loin.n;
+      if (g.actif && g.proche.n && total+supplement<=LIMITE) {
+        g.detail=true;
+        total+=supplement;
+      }
+    });
+    var passes=[[],[]];
+    function ranger(plage,passe) {
+      var debut=plage.debut, fin=debut+plage.n;
+      while (debut<fin) {
+        var page=Math.floor(debut/PAGE), suite=Math.min(fin,(page+1)*PAGE);
+        if (!passes[passe][page]) passes[passe][page]=[];
+        passes[passe][page].push([debut-page*PAGE,suite-debut]);
+        debut=suite;
+      }
+    }
+    ranger(MONDE.monuments,0);
+    visibles.forEach(function (g) {
+      if (!g.actif) return;
+      ranger(g.sol,0);
+      ranger(g.detail ? g.proche : g.loin,g.detail ? 0 : 1);
+    });
+    var appels=[], taille=0;
+    passes.forEach(function (pages,passe) {
+      pages.forEach(function (plages,page) {
+        var debut=taille;
+        plages.forEach(function (p) {
+          for (var i=0; i<p[1]; i++) indices[taille++]=p[0]+i;
+        });
+        appels.push({page:page,passe:passe*2,debut:debut,n:taille-debut});
+      });
+    });
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,vboIndices);
+    gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER,0,indices.subarray(0,taille));
+    nSommets=taille+3;
+    return {appels:appels,x:cam.x,z:cam.z,dir:cam.dir,vue:cam.vue,w:cv.width,h:cv.height};
+  }
+
+  function dessineVille(vp) {
+    var sel=MONDE.selection;
+    if (!sel || Math.hypot(cam.x-sel.x,cam.z-sel.z)>2 || Math.abs(cam.dir-sel.dir)>0.025 ||
+        cam.vue!==sel.vue || cv.width!==sel.w || cv.height!==sel.h) {
+      sel=MONDE.selection=selectionne(vp);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER,vboVille);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,vboIndices);
+    var attributs=[aPos,aNor,aCol,aDetail];
+    attributs.forEach(function (a) { gl.enableVertexAttribArray(a); });
+    sel.appels.forEach(function (appel) {
+      attributs.forEach(function (a,i) {
+        gl.vertexAttribPointer(a,4,gl.FLOAT,false,64,appel.page*PAGE*64+i*16);
+      });
+      gl.uniform1i(uPasse,appel.passe);
+      gl.drawElements(gl.TRIANGLES,appel.n,gl.UNSIGNED_SHORT,appel.debut*2);
+    });
+
+  }
+
+  /* --------------------------------------------------------- chemin de promenade */
+  // Les rues sont des polylignes entières (rues.json) : la caméra en suit une de
+  // bout en bout, puis saute sur celle qui commence là où la précédente finit.
+  // Découper en segments indépendants donnait une marche en zigzag.
+  var POLY = [];
+  var rue = null, idx = 0, u = 0;
+  var cam = { x: 0, z: 0, dir: 0, hauteur: 3.4, vue: 0, vitesse: 5.4 };
+
+  function chargeRues(cb) {
+    fetch(BASE + "/apps/rouen/rues.json", { cache: "force-cache" })
+      .then(function (r) { return r.ok ? r.json() : { r: [] }; })
+      .then(function (d) { POLY = (d && d.r) || []; cb(); })
+      .catch(function () { POLY = []; cb(); });
+  }
+
+  function plusProcheRue(x, z, sauf) {
+    var meilleur = null, dmin = 1e9;
+    for (var i = 0; i < POLY.length; i++) {
+      var p = POLY[i].p;
+      if (sauf && POLY[i] === sauf) continue;
+      for (var k = 0; k < p.length - 1; k += 2) {
+        var d = Math.hypot(p[k] - x, p[k + 1] - z);
+        if (d < dmin) { dmin = d; meilleur = { r: POLY[i], i: k }; }
+      }
+    }
+    return meilleur;
+  }
+
+  var PLACES = [];
+  function relevePlaces() {
+    PLACES = [];
+    Object.keys(TUILES).forEach(function (k) {
+      var l = TUILES[k].sqn;
+      if (!l) return;
+      l.forEach(function (p) { PLACES.push({ n: p[0], x: p[1], z: p[2] }); });
+    });
+  }
+
+  var dernierNom = null;
+  function majNomRue() {
+    var el = document.getElementById("nomrue");
+    if (!el) return;
+    if (!PLACES.length) relevePlaces();
+    var nomPlace = "", dmin = 1e9;
+    for (var i = 0; i < PLACES.length; i++) {
+      var d = Math.hypot(PLACES[i].x - cam.x, PLACES[i].z - cam.z);
+      if (d < 35 && d < dmin) { dmin = d; nomPlace = PLACES[i].n; }
+    }
+    var nom = nomPlace || ((rue && rue.n) ? rue.n : "");
+    if (nom === dernierNom) return;
+    dernierNom = nom;
+    if (!nom) { el.classList.remove("vu"); return; }
+    el.textContent = nom;
+    el.classList.add("vu");
+  }
+
+  function demarre() {
+    var m = plusProcheRue(cam.x, cam.z, null);
+    if (!m) return;
+    rue = m.r; idx = m.i / 2; u = 0;
+    majNomRue();
+    cam.x = rue.p[m.i]; cam.z = rue.p[m.i + 1];
+  }
+
+  function demarreSur(fragment, x, z) {
+    var f = fragment.toLowerCase(), meilleur = null, dmin = 1e9;
+    for (var i = 0; i < POLY.length; i++) {
+      var nom = (POLY[i].n || "").toLowerCase();
+      if (nom.indexOf(f) < 0) continue;
+      var p = POLY[i].p;
+      for (var k = 0; k < p.length - 1; k += 2) {
+        var d = Math.hypot(p[k] - x, p[k + 1] - z);
+        if (d < dmin) { dmin = d; meilleur = { r: POLY[i], i: k }; }
+      }
+    }
+    if (!meilleur) { demarre(); return; }
+    rue = meilleur.r; idx = meilleur.i / 2; u = 0;
+    cam.x = rue.p[meilleur.i]; cam.z = rue.p[meilleur.i + 1];
+    majNomRue();
+  }
+
+  function enchaine() {
+    var p = rue.p, n = p.length / 2;
+    var xf = p[(n - 1) * 2], zf = p[(n - 1) * 2 + 1];
+    var meilleur = null, dmin = 30;
+    // Loin du centre, favoriser le retour vers la cathédrale.
+    var rappel = Math.hypot(xf, zf) > 380 ? 1.35 : 0;
+    for (var i = 0; i < POLY.length; i++) {
+      var q = POLY[i];
+      if (q === rue) continue;
+      var np = q.p.length / 2;
+      var d1 = Math.hypot(q.p[0] - xf, q.p[1] - zf);
+      var d2 = Math.hypot(q.p[(np - 1) * 2] - xf, q.p[(np - 1) * 2 + 1] - zf);
+      var c1 = d1 + rappel * Math.hypot(q.p[0], q.p[1]);
+      var c2 = d2 + rappel * Math.hypot(q.p[(np - 1) * 2], q.p[(np - 1) * 2 + 1]);
+      if (c1 < dmin) { dmin = c1; meilleur = { r: q, retourne: false }; }
+      else if (c2 < dmin) { dmin = c2; meilleur = { r: q, retourne: true }; }
+    }
+    if (!meilleur) {
+      // cul-de-sac ou rue isolée : on repart de la rue la plus proche
+      var m = plusProcheRue(xf, zf, rue);
+      if (!m) return;
+      rue = m.r; idx = m.i / 2; u = 0;
+      majNomRue();
+      return;
+    }
+    rue = meilleur.r;
+    majNomRue();
+    if (meilleur.retourne) {
+      var p2 = rue.p, n2 = p2.length / 2, inv = [];
+      for (var j = n2 - 1; j >= 0; j--) inv.push(p2[j * 2], p2[j * 2 + 1]);
+      rue = { p: inv, n: rue.n };
+    }
+    idx = 0; u = 0;
+    cam.x = rue.p[0]; cam.z = rue.p[1];
+  }
+
+  function avanceCam(dt) {
+    if (cam.tour) {                       // tour de la place : on regarde le centre
+      var ang = performance.now() / 1000 * cam.tourVitesse + cam.tourPhase;
+      cam.x = cam.tourX + Math.cos(ang) * cam.tourRayon;
+      cam.z = cam.tourZ + Math.sin(ang) * cam.tourRayon;
+      cam.dir = Math.atan2(cam.tourX - cam.x, cam.tourZ - cam.z);
+      cam.hauteur = cam.tourH + Math.sin(ang * 2.0) * 0.6;   // leger flottement
+      return;
+    }
+    if (cam.fige) return;
+    if (!rue) { demarre(); return; }
+    var p = rue.p, n = p.length / 2;
+    if (idx >= n - 1) { enchaine(); return; }
+
+    var x1 = p[idx * 2], z1 = p[idx * 2 + 1];
+    var x2 = p[(idx + 1) * 2], z2 = p[(idx + 1) * 2 + 1];
+    var lg = Math.hypot(x2 - x1, z2 - z1);
+    if (lg < 0.5) { idx++; return; }
+
+    var v = cam.vitesse * (cam.vue === 1 ? 3.6 : 1);
+    u += (v * dt) / lg;
+    if (u >= 1) { idx++; u = 0; return; }
+
+    cam.x = x1 + (x2 - x1) * u;
+    cam.z = z1 + (z2 - z1) * u;
+
+    var cibleDir = Math.atan2(x2 - x1, z2 - z1);
+    var ecart = cibleDir - cam.dir;
+    while (ecart > Math.PI) ecart -= 2 * Math.PI;
+    while (ecart < -Math.PI) ecart += 2 * Math.PI;
+    cam.dir += ecart * Math.min(1, dt * 2.2);
+  }
+
+  /* ----------------------------------------------------------- lumière du ciel */
+  var forceNuit = 0;
+  var cielHaut = [0.20, 0.42, 0.72], cielBas = [0.76, 0.84, 0.92];
+  var lum = {
+    dir: [0.4, 0.8, 0.35], amp: [0.34, 0.36, 0.42], sol: [0.95, 0.86, 0.70],
+    brume: [0.72, 0.80, 0.90], portee: 260, nuit: 0
+  };
+
+  function majLumiere() {
+    lum.dir=[-0.534352,0.223250,-0.845262];
+    if(forceNuit) {
+      lum.nuit=1; lum.amp=[71/255,86/255,117/255]; lum.sol=[0,0,0];
+      lum.brume=[83/255,103/255,134/255]; lum.portee=220;
+      cielHaut=[24/255,39/255,68/255]; cielBas=lum.brume;
+    } else {
+      lum.nuit=0; lum.amp=[92/255,102/255,122/255];
+      lum.sol=[255/255,218/255,180/255];
+      lum.brume=[190/255,202/255,214/255]; lum.portee=260;
+      cielHaut=[91/255,126/255,165/255]; cielBas=lum.brume;
+    }
+    gl.clearColor(lum.brume[0],lum.brume[1],lum.brume[2],1);
+  }
+
+  /* ------------------------------------------------------------------ dessin */
+  var dernier = 0, fps = 0, perfDernier = 0, perfMesures = 0, echelleDerniere = 0;
+
+  function dessine(now) {
+    var dt = dernier ? Math.min(0.1, (now - dernier) / 1000) : 0.016;
+    dernier = now;
+    if (dt > 0) fps = 0.9 * fps + 0.1 * (1 / dt);
+
+    // Échelle adaptative : on préfère une image un peu plus douce à une image saccadée.
+    if (now - echelleDerniere > 2500 && cv.width > 0) {
+      echelleDerniere = now;
+      var avant = echelle;
+      if (fps < 27) echelle = Math.max(0.60, echelle - 0.07);
+      else if (fps > 44) echelle = Math.min(1, echelle + 0.04);
+      if (Math.abs(echelle - avant) > 0.001) taille();
+    }
+
+    // Sonde de fluidité : une mesure toutes les 5 s dans kv/rouenperf.
+    // C'est ce qui permet de juger sur l'appareil, pas à l'œil.
+    if (now - perfDernier > 5000 && CLE) {
+      perfDernier = now; perfMesures++;
+      try {
+        fetch(BASE + "/a/" + CLE + "/kv/rouenperf", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ fps: Math.round(fps), ms: Math.round(1000 / Math.max(1, fps)),
+                                 sommets: nSommets, ecran: cv.width + "x" + cv.height,
+                                 mesures: perfMesures, ts: Math.round(Date.now() / 1000) })
+        }).catch(function () {});
+      } catch (e) {}
+    }
+
+    avanceCam(dt);
+
+    var l = Math.hypot(lum.dir[0], lum.dir[1], lum.dir[2]);
+
+    var largeur = cv.width, hauteur = cv.height;
+    var fov = cam.vue === 1 ? 0.85 : 1.15;
+    var proj = perspective(fov, largeur / Math.max(1, hauteur), 0.6, 900);
+
+    var y = cam.vue === 1 ? 74 : cam.hauteur;
+    var oeil = [cam.x, y, cam.z];
+    var ciblePt = [
+      cam.x + Math.sin(cam.dir) * 40,
+      y - (cam.vue === 1 ? 34 : 0.55),
+      cam.z + Math.cos(cam.dir) * 40
+    ];
+    var vue = regarde(oeil, ciblePt, [0, 1, 0]);
+    var vp = mul(proj, vue);
+
+    gl.viewport(0, 0, largeur, hauteur);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+    gl.useProgram(prog);
+    if (ATLAS) {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, ATLAS.tex);
+      gl.uniform1i(uAtlas, 0);
+    }
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D,ATLAS_MAT);
+    gl.uniform1i(uAtlasMat,1);
+    gl.uniform1f(uPhase,(now % 240000) * (2*Math.PI/240000));
+    gl.uniform2f(uPixel,2/largeur,2/hauteur);
+    gl.uniform2f(uCap,Math.sin(cam.dir),Math.cos(cam.dir));
+    gl.uniform3fv(uHaut,cielHaut); gl.uniform3fv(uBas,cielBas);
+    gl.uniform1f(uNuit,lum.nuit);
+    gl.uniform1f(uOmbres,window.__sansOmbres ? 0 : 1);
+    gl.uniform3f(uLum,lum.dir[0]/l,lum.dir[1]/l,lum.dir[2]/l);
+    gl.uniform1i(uPasse,1);
+    gl.disable(gl.DEPTH_TEST);
+    gl.bindBuffer(gl.ARRAY_BUFFER,vboCiel);
+    gl.disableVertexAttribArray(aNor); gl.disableVertexAttribArray(aCol); gl.disableVertexAttribArray(aDetail);
+    gl.enableVertexAttribArray(aPos);
+    gl.vertexAttribPointer(aPos,2,gl.FLOAT,false,0,0);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    gl.enable(gl.DEPTH_TEST);
+    gl.uniform2f(uChamp,1/proj[0],1/proj[5]);
+    gl.uniform3f(uDroite,vue[0],vue[4],vue[8]);
+    gl.uniform3f(uVerticale,vue[1],vue[5],vue[9]);
+    gl.uniform3f(uAvant,-vue[2],-vue[6],-vue[10]);
+    gl.uniformMatrix4fv(uVP, false, vp);
+    gl.uniform3f(uOeil, cam.x, y, cam.z);
+    gl.uniform3f(uLum, lum.dir[0] / l, lum.dir[1] / l, lum.dir[2] / l);
+    gl.uniform3fv(uAmp, lum.amp);
+    gl.uniform3fv(uSol, lum.sol);
+    gl.uniform3fv(uBrume, lum.brume);
+    gl.uniform1f(uPortee, lum.portee);
+    dessineVille(vp);
+    majMonde();
+    requestAnimationFrame(dessine);
+  }
+
+  /* ------------------------------------------------------------------ taille */
+  var echelle = 1;                       // échelle de rendu interne (adaptative)
+
+  function taille() {
+    // Un devicePixelRatio de 2 quadruple le nombre de fragments pour un gain
+    // invisible sur un écran de 5 pouces : on rend au plus 1:1 avec le CSS,
+    // et l'échelle baisse si l'appareil ne tient pas la cadence.
+    var dpr = Math.min(1, window.devicePixelRatio || 1) * echelle;
+    cv.width = Math.max(320, Math.round(cv.clientWidth * dpr));
+    cv.height = Math.max(180, Math.round(cv.clientHeight * dpr));
+  }
+  window.addEventListener("resize", taille);
+
+  /* ------------------------------------------------------------------- taps */
+  document.getElementById("b-vue").addEventListener("click", function () {
+    cam.vue = cam.vue ? 0 : 1;
+    var libelle = cam.vue ? "vue aérienne" : "promenade";
+    document.getElementById("sous").textContent = libelle + " · " + Math.round(fps) + " i/s · "
+      + (nSommets / 1000).toFixed(1) + "k sommets";
+  });
+  document.getElementById("b-nuit").addEventListener("click", function () {
+    forceNuit = forceNuit ? 0 : 1;
+    majLumiere();
+  });
+
+  /* -------------------------------------------------------------- démarrage */
+  var reconstruit = { x: 0, z: 0, rayon: 0 };
+
+  function majMonde() {
+    var rayon = cam.vue ? 330 : 235;
+    var dx = cam.x - reconstruit.x, dz = cam.z - reconstruit.z;
+    if (rayon === reconstruit.rayon && dx*dx + dz*dz <= 60*60) return;
+    construitMonde(cam.x, cam.z, rayon);
+    reconstruit.x = cam.x; reconstruit.z = cam.z; reconstruit.rayon = rayon;
+  }
+
+  taille();
+  majLumiere();
+  setInterval(majLumiere, 60000);
+
+  chargeTuiles(function (err) {
+    if (err) { msg.textContent = "Certaines tuiles manquent (" + err + ")."; }
+    if (!Object.keys(TUILES).length) {
+      msg.textContent = "Aucune tuile de Rouen trouvée côté serveur.";
+      return;
+    }
+    chargeRues(function () {
+      var q = new URLSearchParams(location.search);
+      if (q.get("tour")) {
+        cam.tour = 1;
+        cam.tourX = parseFloat(q.get("tourx")) || 571;
+        cam.tourZ = parseFloat(q.get("tourz")) || -156;
+        cam.tourRayon = parseFloat(q.get("tourr")) || 44;
+        cam.tourH = parseFloat(q.get("tourh")) || 6.5;
+        cam.tourVitesse = parseFloat(q.get("tours")) || 0.13;
+        cam.tourPhase = parseFloat(q.get("tourp")) || 0;
+        cam.hauteur = cam.tourH;
+        cam.fige = 1; rue = null;
+      } else if (q.get("x") !== null && q.get("z") !== null) {
+        cam.x = parseFloat(q.get("x")) || 0;
+        cam.z = parseFloat(q.get("z")) || 0;
+        if (q.get("h")) cam.hauteur = parseFloat(q.get("h")) || cam.hauteur;
+        if (q.get("dir")) cam.dir = parseFloat(q.get("dir")) || 0;
+        cam.fige = 1;                        // on reste sur place
+        rue = null;
+      } else if (LIEU) {
+        // cadrage demandé depuis le pont (kv/rouenlieu) : place Saint-Marc, un monument...
+        cam.x = LIEU.x; cam.z = LIEU.z;
+        if (typeof LIEU.dir === "number") cam.dir = LIEU.dir;
+        if (typeof LIEU.h === "number") cam.hauteur = LIEU.h;
+        cam.fige = 1; rue = null;
+      } else {
+        // L'origine du repère est la cathédrale : y démarrer mettrait la caméra
+        // dans ses murs. On part d'une rue à 90 m au sud-est, vers le Gros-Horloge.
+        // 120 rue Martainville : point du trace OSM le plus proche de l'adresse
+        cam.x = 545.6; cam.z = -97.9;
+        demarreSur("martainville", cam.x, cam.z);
+      }
+      majMonde();
+      attente.classList.add("cache");
+      requestAnimationFrame(dessine);
+    });
+  });
+
+  // expose l'état pour les vérifications à distance
+  setInterval(function () {
+    var el = document.getElementById("sous");
+    majNomRue();                     // le nom de la place doit suivre la caméra, même à l'arrêt
+    if (el) el.textContent = (cam.vue ? "vue aérienne" : "promenade") + " · " + Math.round(fps)
+      + " i/s · " + (nSommets / 1000).toFixed(1) + "k sommets"
+;
+  }, 1000);
+
+  chargeCommerces(function () {
+    ATLAS = fabriqueAtlas();
+    MONDE.selection = null;
+    if (typeof majMonde === "function") majMonde();   // caméra fixe : sinon rien ne se reconstruit
+  });
+
+  window.__rouen = function () {
+    return {
+      batiments: MONDE.monuments ? nSommets + " sommets" : "aucun",
+      rues: POLY.length,
+      cam: [Math.round(cam.x), Math.round(cam.z)],
+      vue: cam.vue,
+      triangles: nSommets / 3,
+      fps: Math.round(fps),
+      sommets: nSommets,
+      atlas: ATLAS ? ATLAS.cellules.length : 0,
+      enseignes: enseignesPosees,
+      ombres: nbOmbres,
+      materiaux: nbMateriaux, details: nbDetails, mobilier: nbMobilier, passages: nbPassages, bordures: nbBordures,
+      commerciaux: COMMERCES ? (COMMERCES.liste || []).length : 0
+    };
+  };
+}());
+</script>
+</body>
+</html>

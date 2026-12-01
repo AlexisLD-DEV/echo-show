@@ -1,0 +1,1185 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=960, initial-scale=1, user-scalable=no">
+<title>Tamagotchi</title>
+<style>
+  *, *::before, *::after { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; height:100%; overflow:hidden; background:#0b0705;
+               touch-action:none; user-select:none; -webkit-user-select:none;
+               -webkit-touch-callout:none; }
+  body { font-family:"Roboto", system-ui, -apple-system, sans-serif; visibility:hidden; }
+
+  /* ==================  LA COQUE : 100 % de l'écran  ==================
+     Plastique moulé : dégradé vertical (haut plus clair), reflet large en
+     haut à gauche, arête supérieure éclairée, arête inférieure sombre,
+     ombre douce en bas. Tout est en CSS pur : aucune image.            */
+  #coque {
+    position:fixed; inset:0; display:flex; flex-direction:column;
+    padding:0 10px 10px; overflow:hidden;
+    background:
+      linear-gradient(178deg, #f57d6c 0%, #e5533f 24%, #cb3b28 58%, #ac2e1c 86%, #96240f 100%);
+    box-shadow:
+      inset 0 2px 0 #ffcabfcc,        /* liseré clair sur l'arête du haut */
+      inset 0 -2px 0 #5d1005,         /* liseré sombre sous l'arête du bas */
+      inset 0 -16px 30px #00000040,   /* ombre douce en bas */
+      inset 0 16px 24px #ffffff1f;    /* lumière diffuse sous le haut */
+  }
+  /* reflet large en haut à gauche (statique : aucun coût par image) */
+  #coque::after {
+    content:""; position:absolute; left:-6%; top:-46%; width:62%; height:96%;
+    border-radius:50%; pointer-events:none; z-index:0;
+    background:radial-gradient(closest-side, #ffffff38, #ffffff14 46%, #ffffff00 74%);
+  }
+  /* joint entre coque avant et coque arrière : fine ligne sombre en bas */
+  #coque::before {
+    content:""; position:absolute; left:10px; right:10px; bottom:5px; height:4px;
+    border-top:1px solid #6d1509; border-bottom:1px solid #ff9c8a2e;
+    border-radius:3px; pointer-events:none; z-index:1;
+  }
+  /* quatre vis cruciformes, à peine visibles, dans les coins */
+  .vis { position:absolute; width:11px; height:11px; border-radius:50%; opacity:.38; z-index:3;
+         background:radial-gradient(circle at 34% 28%, #b4523e, #6f2012 76%);
+         box-shadow:inset 0 1px 1px #ffffff2e, inset 0 -1px 1px #00000066, 0 1px 1px #ffffff14; }
+  .vis::before, .vis::after { content:""; position:absolute; background:#3f0b0273; }
+  .vis::before { left:2px; right:2px; top:5px; height:1px; }
+  .vis::after  { top:2px; bottom:2px; left:5px; width:1px; }
+  .vis.hg { left:7px;  top:7px; }
+  .vis.hd { right:7px; top:7px; }
+  .vis.bg { left:7px;  bottom:7px; }
+  .vis.bd { right:7px; bottom:7px; }
+
+  /* ---------- marquage + LED ---------- */
+  #barre { position:relative; flex:0 0 22px; height:22px; display:flex;
+           align-items:center; justify-content:center; z-index:2; }
+  #marque { font-size:9.5px; letter-spacing:4.2px; font-weight:700;
+            color:#7c1c0f; opacity:.5; text-shadow:0 1px 0 #ffb3a32e; }
+  #led { position:absolute; left:16px; top:50%; margin-top:-4px; width:8px; height:8px;
+         border-radius:50%; opacity:.42;
+         background:radial-gradient(circle at 36% 32%, #ff9d86 0%, #b83a24 46%, #63170b 100%);
+         box-shadow:inset 0 1px 1px #ffb9a680, inset 0 -1px 2px #00000080, 0 0 0 1px #00000033; }
+  #led.alerte { animation:respire 2.6s ease-in-out infinite; }
+  @keyframes respire { 0%, 100% { opacity:.42; } 50% { opacity:1; } }
+
+  /* basculement discret FIDÈLE / HD, dans le coin */
+  #mode { position:absolute; right:14px; top:1px; width:26px; height:26px;
+          border-radius:50%; display:flex; align-items:center; justify-content:center;
+          touch-action:none; cursor:pointer; z-index:4;
+          font-size:8px; font-weight:800; letter-spacing:.3px;
+          color:#7a1a0d; text-shadow:0 1px 0 #ffbcae66;
+          background:linear-gradient(180deg, #e8604f 0%, #c9341f 100%);
+          box-shadow:inset 0 1px 0 #ffffff4d, inset 0 -2px 3px #6d150899, 0 1px 2px #00000040; }
+  #mode.pousse { transform:translateY(1px); }
+
+  /* ---------- corps : LCD à gauche, boutons à droite ---------- */
+  #corps { position:relative; flex:1 1 auto; min-height:0; display:flex;
+           align-items:center; justify-content:center; gap:12px; z-index:2; }
+
+  /* écran : cadre noir biseauté */
+  #cadre { position:relative; flex:0 0 auto; padding:10px; border-radius:18px;
+           background:linear-gradient(180deg, #2c261e 0%, #16130e 44%, #080706 100%);
+           box-shadow:
+             0 8px 18px #00000073,
+             0 0 0 2px #ffffff17,
+             inset 0 2px 0 #ffffff26,      /* biseau clair en haut */
+             inset 0 -2px 0 #000000b3,     /* biseau sombre en bas */
+             inset 2px 0 0 #ffffff0f, inset -2px 0 0 #00000059; }
+  #verrou { position:relative; line-height:0; border-radius:9px; overflow:hidden;
+            box-shadow:0 0 0 1px #000000, inset 0 0 0 1px #00000059; }
+  #lcd { display:block; border-radius:9px; background:#aab98c;
+         image-rendering:pixelated; image-rendering:crisp-edges;
+         box-shadow:inset 0 0 14px #4c5b3540; }
+  /* verre : trame horizontale du LCD matrice passive + reflet diagonal */
+  #verre { position:absolute; inset:0; border-radius:9px; pointer-events:none;
+           background:
+             linear-gradient(118deg, #ffffff26 0%, #ffffff12 12%, #ffffff05 25%, #ffffff00 34%),
+             repeating-linear-gradient(180deg, #00000014 0px, #00000014 1px, #00000000 1px, #00000000 4px);
+           box-shadow:inset 0 0 22px #35411f4d, inset 0 2px 7px #00000026; }
+
+  /* ---------- les trois boutons ronds en caoutchouc ---------- */
+  #panneau { flex:0 0 128px; height:100%; display:flex; flex-direction:column;
+             align-items:center; justify-content:space-evenly;
+             /* le coin bas-droit reste libre : le bouton ⌂ du kiosque s'y superpose */
+             padding:18px 0 54px 0; box-sizing:border-box; }
+  .bloc { display:flex; flex-direction:column; align-items:center; }
+  /* zone tactile = bouton + 8 px de marge (104 x 104) */
+  .zone { position:relative; width:104px; height:104px; display:flex;
+          align-items:center; justify-content:center; touch-action:none; cursor:pointer; }
+  .zone::before {                 /* le puits moulé dans la coque */
+    content:""; position:absolute; width:98px; height:98px; border-radius:50%;
+    background:radial-gradient(circle at 50% 70%, #8d2412, #6f1a0b 82%);
+    box-shadow:inset 0 5px 8px #470d03cc, inset 0 -2px 3px #ff9c8a33, 0 1px 0 #ffb3a340;
+  }
+  .rond { position:relative; width:88px; height:88px; border-radius:50%;
+          display:flex; align-items:center; justify-content:center;
+          background:radial-gradient(circle at 36% 28%, #ffb5a4 0%, #f0604a 34%, #cf3b27 68%, #a92b19 100%);
+          box-shadow:
+            0 6px 10px #00000073, 0 3px 4px #00000059,    /* ombre portée */
+            inset 0 4px 6px #ffe8e2c7,                    /* rebord haut éclairé */
+            inset 0 -6px 10px #6f1a0dd9,                  /* rebord bas ombré */
+            inset 0 0 0 1px #ffffff33;
+          transition:transform .07s ease-out, box-shadow .07s ease-out; }
+  .rond::before {                 /* reflet du caoutchouc, en haut à gauche */
+    content:""; position:absolute; left:15px; top:11px; width:30px; height:17px;
+    border-radius:50%; transform:rotate(-18deg); pointer-events:none;
+    background:radial-gradient(closest-side, #ffffff5c, #ffffff00 78%);
+  }
+  .rond .lettre { font-size:15px; font-weight:800; letter-spacing:.5px;
+                  color:#7a1a0d; opacity:.88;
+                  text-shadow:0 1px 0 #ffbcae80, 0 -1px 0 #4d0d0399; }   /* gravé */
+  .zone.pousse .rond {                       /* le bouton s'enfonce pour de vrai */
+    transform:translateY(3px) scale(.975);
+    box-shadow:0 1px 2px #00000059, inset 0 3px 7px #6b160bd9,
+               inset 0 -1px 3px #8d2114a6, inset 0 0 0 1px #ffffff1f; }
+  .zone.pousse .rond::before { opacity:.5; }
+  .func { margin-top:3px; font-size:8px; letter-spacing:1.3px; font-weight:700;
+          color:#63140a; opacity:.62; text-shadow:0 1px 0 #ffb3a333; }
+</style>
+</head>
+<body>
+<div id="coque">
+  <i class="vis hg"></i><i class="vis hd"></i><i class="vis bg"></i><i class="vis bd"></i>
+  <div id="barre">
+    <div id="led"></div>
+    <div id="marque">TAMAGOTCHI</div>
+    <div id="mode" role="button" aria-label="mode d'affichage">FID</div>
+  </div>
+  <div id="corps">
+    <div id="cadre">
+      <div id="verrou">
+        <canvas id="lcd" width="32" height="16"></canvas>
+        <div id="verre"></div>
+      </div>
+    </div>
+    <div id="panneau">
+      <div class="bloc">
+        <div class="zone" id="bA"><div class="rond"><span class="lettre">A</span></div></div>
+        <div class="func">ICÔNE</div>
+      </div>
+      <div class="bloc">
+        <div class="zone" id="bB"><div class="rond"><span class="lettre">B</span></div></div>
+        <div class="func">VALIDER</div>
+      </div>
+      <div class="bloc">
+        <div class="zone" id="bC"><div class="rond"><span class="lettre">C</span></div></div>
+        <div class="func">ANNULER</div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+"use strict";
+/* =====================================================================
+   TAMAGOTCHI — LCD 32x16 monochrome, trois boutons A/B/C, cycle complet.
+   Aucune dépendance externe : tout est dessiné au pixel dans le canvas.
+   ===================================================================== */
+
+var LCD_L = 32, LCD_H = 16;
+/* facteur d'agrandissement ENTIER du LCD (aucun pixel déformé). 24 = la
+   valeur qui remplit l'écran 960x480 ; ajuster() la recalcule au chargement
+   et à chaque redimensionnement, en restant toujours entière.            */
+var ECHELLE = 24;
+var ECHELLE_MINI = 1;
+/* grille : lignes 0..10 = zone de jeu, ligne 11 = blanc de séparation,
+   lignes 12..15 = rangée des 8 icônes.                                    */
+var PET_BAS = 11, ICONE_Y = 12;
+var MIN = 60, HEU = 3600, JOUR = 86400;
+
+/* ---- durées de vie (documentées) ------------------------------------
+   œuf 5 min -> bébé 1 h -> enfant 24 h -> ado 48 h -> adulte 72 h
+   puis mort de vieillesse : 5 min + 1 h + 24 h + 48 h + 72 h = 145 h.
+   1 an affiché = 1 jour réel, comme sur le P1 de 1996.                 */
+var DUREES = { oeuf: 5 * MIN, bebe: 1 * HEU, enfant: 24 * HEU, ado: 48 * HEU, adulte: 72 * HEU };
+var ORDRE = ["oeuf", "bebe", "enfant", "ado", "adulte"];
+var VIE_TOTALE = DUREES.oeuf + DUREES.bebe + DUREES.enfant + DUREES.ado + DUREES.adulte;
+
+/* ---- besoins : secondes pour perdre un cœur ------------------------- */
+var TAUX = {
+  bebe:   { faim: 20 * MIN, bonheur: 25 * MIN, caca: [70, 110] },
+  enfant: { faim: 30 * MIN, bonheur: 35 * MIN, caca: [90, 150] },
+  ado:    { faim: 35 * MIN, bonheur: 40 * MIN, caca: [100, 160] },
+  adulte: { faim: 40 * MIN, bonheur: 45 * MIN, caca: [110, 170] }
+};
+/* plage de sommeil (heures locales) par stade */
+var SOMMEIL = { bebe: [20, 8], enfant: [20, 9], ado: [21, 9], adulte: [22, 9] };
+
+/* ---- seuils ---------------------------------------------------------- */
+var SEUIL_FAIM_MALADIE = 2 * HEU;   /* 2 h le ventre vide -> malade       */
+var SEUIL_CACA_MALADIE = 1 * HEU;   /* 1 h avec 2 cacas -> malade         */
+var SEUIL_MORT_MALADIE = 8 * HEU;   /* 8 h sans remède -> mort            */
+var SEUIL_MORT_FAIM    = 4 * HEU;   /* 4 h faim ET bonheur à zéro -> mort */
+
+/* ---- couleurs du LCD ------------------------------------------------- */
+var FOND  = "#aab98c";   /* vert-gris clair */
+var ENCRE = "#141a10";   /* quasi noir, contraste maximal */
+
+/* =========================  POLICE 3x5  ============================= */
+var POLICE = {
+  "A": ["010", "101", "111", "101", "101"], "B": ["110", "101", "110", "101", "110"],
+  "C": ["011", "100", "100", "100", "011"], "D": ["110", "101", "101", "101", "110"],
+  "E": ["111", "100", "111", "100", "111"], "F": ["111", "100", "111", "100", "100"],
+  "G": ["011", "100", "101", "101", "011"], "H": ["101", "101", "111", "101", "101"],
+  "I": ["111", "010", "010", "010", "111"], "J": ["001", "001", "001", "101", "010"],
+  "K": ["101", "101", "110", "101", "101"], "L": ["100", "100", "100", "100", "111"],
+  "M": ["101", "111", "111", "101", "101"], "N": ["110", "101", "101", "101", "101"],
+  "O": ["010", "101", "101", "101", "010"], "P": ["110", "101", "110", "100", "100"],
+  "Q": ["010", "101", "101", "111", "011"], "R": ["110", "101", "110", "101", "101"],
+  "S": ["011", "100", "010", "001", "110"], "T": ["111", "010", "010", "010", "010"],
+  "U": ["101", "101", "101", "101", "111"], "V": ["101", "101", "101", "101", "010"],
+  "W": ["101", "101", "111", "111", "101"], "X": ["101", "101", "010", "101", "101"],
+  "Y": ["101", "101", "010", "010", "010"], "Z": ["111", "001", "010", "100", "111"],
+  "0": ["111", "101", "101", "101", "111"], "1": ["010", "110", "010", "010", "111"],
+  "2": ["111", "001", "111", "100", "111"], "3": ["111", "001", "111", "001", "111"],
+  "4": ["101", "101", "111", "001", "001"], "5": ["111", "100", "111", "001", "111"],
+  "6": ["111", "100", "111", "101", "111"], "7": ["111", "001", "001", "001", "001"],
+  "8": ["111", "101", "111", "101", "111"], "9": ["111", "101", "111", "001", "111"],
+  " ": ["000", "000", "000", "000", "000"], ".": ["000", "000", "000", "000", "010"],
+  ":": ["000", "010", "000", "010", "000"], "!": ["010", "010", "010", "000", "010"],
+  "-": ["000", "000", "111", "000", "000"], "/": ["001", "001", "010", "100", "100"],
+  "+": ["000", "010", "111", "010", "000"], "?": ["110", "001", "010", "000", "010"],
+  "*": ["101", "010", "111", "010", "101"], "=": ["000", "111", "000", "111", "000"]
+};
+
+/* =========================  SPRITES  ================================
+   '#' = pixel noir, tout le reste = transparent (donc couleur du LCD).
+   Dessin au trait, comme le LCD de 1996 : silhouettes creuses + yeux,
+   beaucoup plus lisible qu'un aplat noir. Aucun sprite Bandai repris.  */
+var SPR = {
+  oeuf: [
+    "....####....",
+    "...#....#...",
+    "..#.#....#..",
+    "..#......#..",
+    ".#........#.",
+    ".#...#....#.",
+    ".#........#.",
+    ".#.......#..",
+    "..#......#..",
+    "...#....#...",
+    "....####...."
+  ],
+  bebe: {
+    a:   ["..####..", ".#....#.", "#.#..#.#", "#......#", "#..##..#", ".#....#.", "..####.."],
+    b:   ["..####..", ".#....#.", "#.#..#.#", "#......#", "#..##..#", ".#....#.", "#.#..#.#"],
+    dos: ["..####..", ".#....#.", "#......#", "#......#", "#......#", ".#....#.", "..####.."]
+  },
+  enfant: {
+    a:   ["..######..", ".#......#.", "#........#", "#.#....#.#", "#........#", "#...##...#", ".#......#.", "..######..", ".#......#."],
+    b:   ["..######..", ".#......#.", "#........#", "#.#....#.#", "#........#", "#...##...#", ".#......#.", "..######..", "..#....#.."],
+    dos: ["..######..", ".#......#.", "#........#", "#........#", "#........#", "#........#", ".#......#.", "..######..", "..#....#.."]
+  },
+  ado: {
+    a:   ["...#....#...", "..#......#..", ".##########.", "#..........#", "#..#....#..#", "#..........#", "#....##....#", ".##########.", "..#......#..", ".#........#."],
+    b:   ["..#......#..", ".#........#.", ".##########.", "#..........#", "#..#....#..#", "#..........#", "#....##....#", ".##########.", "..#......#..", ".#........#."],
+    dos: ["...#....#...", "..#......#..", ".##########.", "#..........#", "#..........#", "#..........#", "#..........#", ".##########.", "..#......#..", ".#........#."]
+  },
+  adulte: {
+    a:   [".##........##.", "..#........#..", ".############.", "#............#", "#..##....##..#", "#............#", "#....####....#", "#............#", ".############.", "..#........#..", ".##........##."],
+    b:   [".###......###.", "..#........#..", ".############.", "#............#", "#..##....##..#", "#............#", "#....####....#", "#............#", ".############.", "..#........#..", ".##........##."],
+    dos: [".##........##.", "..#........#..", ".############.", "#............#", "#....#..#....#", "#............#", "#..#......#..#", "#............#", ".############.", "..#........#..", ".##........##."]
+  },
+  caca:   ["..#.", ".##.", "####", ".##."],
+  tombe:  ["..#####..", ".#.....#.", ".#..#..#.", ".#.###.#.", ".#..#..#.", ".#.....#.", "#########", "#########"],
+  ampoule: ["..##..", ".####.", ".#..#.", ".####.", "..#..#", "..####"],
+  pilule: ["...##..", "..####.", ".#####.", "#####..", "##....."],
+  balle:  ["..##..", ".####.", "#....#", "#....#", ".####.", "..##.."],
+  mega:   ["....##.", "...###.", "######.", "...###.", "....##."],
+  crane:  [".###.", "#.#.#", "#####", ".###.", ".#.#."],
+  zz:     ["#####", "...#.", "..#..", ".#...", "#####"],
+  plus:   ["..##..", "..##..", "######", "######", "..##..", "..##.."],
+  coeurP: [".#.#.", "#####", "#####", ".###.", "..#.."],
+  coeurV: [".#.#.", "#...#", "#...#", ".#.#.", "..#.."]
+};
+
+/* 8 icônes du menu : 3x5 pixels dans une cellule de 4 (la 4e colonne reste
+   vide, sinon les icônes se collent et la rangée devient illisible).    */
+var ICONES = [
+  ["...", "###", "#.#", ".#."],   /* 0 repas      (bol)          */
+  [".#.", "#.#", "#.#", "###"],   /* 1 lumière    (ampoule)      */
+  [".#.", "###", "###", ".#."],   /* 2 jeu        (balle)        */
+  ["..#", ".##", "##.", "#.."],   /* 3 remède     (pilule)       */
+  ["...", "..#", "###", "###"],   /* 4 toilette   (tas à nettoyer) */
+  ["#.#", "###", ".#.", "..."],   /* 5 statut     (cœur)         */
+  ["##.", "##.", "###", "..#"],   /* 6 discipline (sifflet)      */
+  [".#.", ".#.", "...", ".#."]    /* 7 attention  (alerte)       */
+];
+var MODES_ICONE = ["repas", "lumiere", "jeu", "medicament", "toilette", "statut", "discipline", "attention"];
+
+/* =========================  PRIMITIVES DE DESSIN  ====================
+   Tout pixel passe par px()/bloc() : un débordement hors du cadre 32x16
+   est donc mesurable (le test automatisé s'en sert).                  */
+/* =========================  RENDU DU LCD  ===========================
+   Deux moteurs, un seul dessin. La grille reste 32x16 dans les deux cas :
+   seule la façon de poser l'encre change.
+   - "fidele" : toile 32x16 agrandie par un facteur entier, pixels nets
+                (image-rendering:pixelated) — le rendu d'origine.
+   - "hd"     : toile 32*k, chaque pixel logique subdivisé ; les rectangles
+                sont tracés en chemins à coins arrondis, avec un halo léger
+                autour de l'encre -> contours adoucis, pas de marches.
+   RENDU.k = pixels de toile par pixel logique (1 en fidèle).            */
+var RENDU = { hd: false, k: 1 };
+var CLE_RENDU = "tamagotchi_rendu";
+
+function cheminArrondi(ctx, x, y, w, h, r) {
+  r = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  if (ctx.roundRect) { ctx.roundRect(x, y, w, h, r); return; }
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y); ctx.arcTo(x + w, y, x + w, y + r, r);
+  ctx.lineTo(x + w, y + h - r); ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+  ctx.lineTo(x + r, y + h); ctx.arcTo(x, y + h, x, y + h - r, r);
+  ctx.lineTo(x, y + r); ctx.arcTo(x, y, x + r, y, r);
+  ctx.closePath();
+}
+
+/* point d'entrée UNIQUE de tout le dessin (fond compris) */
+function rect(ctx, x, y, w, h, c) {
+  ctx.fillStyle = c || ENCRE;
+  if (!RENDU.hd) { ctx.fillRect(x | 0, y | 0, w | 0, h | 0); return; }
+  /* Les pixels logiques voisins se touchent : chaque rectangle est donc
+     très légèrement dilaté pour qu'ils fusionnent (sans quoi les coins
+     arrondis laisseraient un trou à chaque jonction). L'arrondi ne se voit
+     alors que sur la silhouette — c'est exactement l'effet voulu : les
+     contours sont adoucis, l'intérieur reste plein.                      */
+  var d = 0.07;
+  ctx.globalAlpha = 0.14;                        /* halo léger autour du noir */
+  cheminArrondi(ctx, x - d - 0.08, y - d - 0.08, w + 2 * d + 0.16, h + 2 * d + 0.16, 0.3);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  cheminArrondi(ctx, x - d, y - d, w + 2 * d, h + 2 * d, 0.22);
+  ctx.fill();
+}
+
+function px(ctx, x, y, c) { rect(ctx, x, y, 1, 1, c); }
+function bloc(ctx, x, y, w, h, c) { rect(ctx, x, y, w, h, c); }
+function fond(ctx) { ctx.fillStyle = FOND; ctx.fillRect(0, 0, LCD_L, LCD_H); }
+
+function sprite(ctx, lignes, x, y, miroir, c) {
+  for (var j = 0; j < lignes.length; j++) {
+    var r = lignes[j];
+    for (var i = 0; i < r.length; i++) {
+      if (r[i] !== "#") continue;
+      var xi = miroir ? (r.length - 1 - i) : i;
+      bloc(ctx, x + xi, y + j, 1, 1, c || ENCRE);
+    }
+  }
+}
+function largeurSprite(lignes) { return lignes.length ? lignes[0].length : 0; }
+
+function texte(ctx, txt, x, y, c) {
+  txt = String(txt).toUpperCase();
+  for (var i = 0; i < txt.length; i++) {
+    var g = POLICE[txt[i]] || POLICE["?"];
+    for (var j = 0; j < 5; j++) {
+      for (var k = 0; k < 3; k++) {
+        if (g[j][k] === "1") bloc(ctx, x + i * 4 + k, y + j, 1, 1, c || ENCRE);
+      }
+    }
+  }
+}
+function largeurTexte(txt) { return String(txt).length * 4 - 1; }
+function texteCentre(ctx, txt, y, c) {
+  texte(ctx, String(txt).slice(0, 8), Math.round((LCD_L - largeurTexte(String(txt).slice(0, 8))) / 2), y, c);
+}
+
+/* =========================  MODÈLE  ================================= */
+function etatNeuf(t) {
+  return {
+    v: 3,
+    naissance: t,
+    t0: t,
+    faim: 4,
+    bonheur: 4,
+    discipline: 0,
+    poids: 5,
+    cacas: 0,
+    malade: false,
+    soinsRecus: 0,
+    lumEteinte: false,
+    dort: false,
+    faimAcc: 0, bonheurAcc: 0, cacaAcc: 0,
+    cacaProchain: 80 * MIN,
+    zeroFaimDepuis: 0, cacaSaleDepuis: 0, famineDepuis: 0, maladeDepuis: 0,
+    mort: null,
+    nourri: 0, joue: 0, soigne: 0
+  };
+}
+
+function stadeParAge(ageSec) {
+  var cum = 0;
+  for (var i = 0; i < ORDRE.length; i++) {
+    cum += DUREES[ORDRE[i]];
+    if (ageSec < cum) return ORDRE[i];
+  }
+  return "vieillesse";        /* au-delà de la vie totale */
+}
+
+function ageDe(s, t) { return Math.max(0, (t - s.naissance) / 1000); }
+
+function stadeDe(s, t) {
+  if (s.mort) return "mort";
+  var st = stadeParAge(ageDe(s, t));
+  return st === "vieillesse" ? "mort" : st;
+}
+
+function mourir(s, cause, t) {
+  if (s.mort) return;
+  s.mort = { cause: cause, quand: t };
+  s.dort = false;
+}
+
+function dormirA(stade, t) {
+  var p = SOMMEIL[stade];
+  if (!p) return false;
+  var h = new Date(t).getHours();
+  return p[0] > p[1] ? (h >= p[0] || h < p[1]) : (h >= p[0] && h < p[1]);
+}
+
+/* un pas de simulation de d secondes, à l'instant absolu t.
+   Volontairement borné : aucun compteur ne peut devenir négatif ni NaN. */
+function pas(s, d, t, rnd) {
+  var age = ageDe(s, t);
+  var stade = stadeParAge(age);
+  if (stade === "vieillesse") { mourir(s, "vieillesse", t); return; }
+  if (stade === "oeuf") { s.dort = false; return; }
+
+  var taux = TAUX[stade];
+  var endormi = dormirA(stade, t);
+  s.dort = endormi;
+  if (!endormi) s.lumEteinte = false;      /* le jour, la lumière est forcément allumée */
+
+  /* 0 = il dort dans le noir (rien ne s'use) ; 0.25 = lumière restée allumée */
+  var mult = endormi ? (s.lumEteinte ? 0 : 0.25) : 1;
+  if (mult <= 0) return;
+
+  /* faim */
+  s.faimAcc += d * mult;
+  while (s.faimAcc >= taux.faim && s.faim > 0) { s.faimAcc -= taux.faim; s.faim--; }
+  if (s.faim === 0 && s.faimAcc > taux.faim) s.faimAcc = taux.faim;
+
+  /* bonheur : plus rapide le ventre vide ou malade */
+  var interB = taux.bonheur * (s.faim === 0 ? 0.75 : 1) * (s.malade ? 0.6 : 1);
+  s.bonheurAcc += d * mult;
+  while (s.bonheurAcc >= interB && s.bonheur > 0) { s.bonheurAcc -= interB; s.bonheur--; }
+  if (s.bonheur === 0 && s.bonheurAcc > interB) s.bonheurAcc = interB;
+
+  /* caca */
+  s.cacaAcc += d * mult;
+  if (s.cacaAcc >= s.cacaProchain) {
+    s.cacaAcc = 0;
+    var tire = rnd ? rnd() : Math.random();
+    s.cacaProchain = (taux.caca[0] + tire * (taux.caca[1] - taux.caca[0])) * MIN;
+    if (s.cacas < 4) s.cacas++;
+  }
+
+  /* maladie par négligence */
+  s.zeroFaimDepuis = (s.faim === 0) ? s.zeroFaimDepuis + d : 0;
+  s.cacaSaleDepuis = (s.cacas >= 2) ? s.cacaSaleDepuis + d : 0;
+  if (!s.malade && (s.zeroFaimDepuis >= SEUIL_FAIM_MALADIE || s.cacaSaleDepuis >= SEUIL_CACA_MALADIE)) {
+    s.malade = true;
+    s.maladeDepuis = 0;
+    s.soinsRecus = 0;
+  }
+  if (s.malade) {
+    s.maladeDepuis += d;
+    if (s.maladeDepuis >= SEUIL_MORT_MALADIE) { mourir(s, "maladie", t); return; }
+  } else {
+    s.maladeDepuis = 0;
+  }
+
+  /* famine */
+  s.famineDepuis = (s.faim === 0 && s.bonheur === 0) ? s.famineDepuis + d : 0;
+  if (s.famineDepuis >= SEUIL_MORT_FAIM) mourir(s, "faim", t);
+}
+
+/* avance l'état de dtSec secondes réelles, par pas de 30 s.
+   Robuste aux très longues absences : on s'arrête de toute façon à la mort,
+   donc le coût est borné par la durée de vie (145 h).                     */
+function avancer(s, dtSec, rnd) {
+  if (!isFinite(dtSec) || dtSec <= 0) return s;
+  var t = s.t0;
+  if (s.mort) { s.t0 = t + dtSec * 1000; return s; }
+  var reste = Math.min(dtSec, 400 * JOUR);
+  var garde = 0;
+  while (reste > 0 && !s.mort && garde < 200000) {
+    var d = Math.min(30, reste);
+    reste -= d;
+    t += d * 1000;
+    pas(s, d, t, rnd);
+    garde++;
+  }
+  s.t0 = s.mort ? s.mort.quand : t;
+  return s;
+}
+
+/* remise en état de ce qui vient du serveur : aucune valeur aberrante
+   ne doit pouvoir produire un NaN ou un cœur négatif. */
+function assainir(brut) {
+  if (!brut || typeof brut !== "object") return null;
+  var s = etatNeuf(Date.now());
+  function num(v, mini, maxi, def) {
+    v = Number(v);
+    if (!isFinite(v)) return def;
+    return Math.max(mini, Math.min(maxi, v));
+  }
+  s.naissance = num(brut.naissance, 0, Date.now() + 60000, Date.now());
+  s.t0 = num(brut.t0, 0, Date.now() + 60000, Date.now());
+  s.faim = Math.round(num(brut.faim, 0, 4, 4));
+  s.bonheur = Math.round(num(brut.bonheur, 0, 4, 4));
+  s.discipline = Math.round(num(brut.discipline, 0, 4, 0));
+  s.poids = Math.round(num(brut.poids, 1, 99, 5));
+  s.cacas = Math.round(num(brut.cacas, 0, 4, 0));
+  s.malade = !!brut.malade;
+  s.soinsRecus = Math.round(num(brut.soinsRecus, 0, 9, 0));
+  s.lumEteinte = !!brut.lumEteinte;
+  s.dort = !!brut.dort;
+  s.faimAcc = num(brut.faimAcc, 0, 1e7, 0);
+  s.bonheurAcc = num(brut.bonheurAcc, 0, 1e7, 0);
+  s.cacaAcc = num(brut.cacaAcc, 0, 1e7, 0);
+  s.cacaProchain = num(brut.cacaProchain, 600, 1e6, 80 * MIN);
+  s.zeroFaimDepuis = num(brut.zeroFaimDepuis, 0, 1e8, 0);
+  s.cacaSaleDepuis = num(brut.cacaSaleDepuis, 0, 1e8, 0);
+  s.famineDepuis = num(brut.famineDepuis, 0, 1e8, 0);
+  s.maladeDepuis = num(brut.maladeDepuis, 0, 1e8, 0);
+  s.nourri = Math.round(num(brut.nourri, 0, 1e6, 0));
+  s.joue = Math.round(num(brut.joue, 0, 1e6, 0));
+  s.soigne = Math.round(num(brut.soigne, 0, 1e6, 0));
+  if (brut.mort && typeof brut.mort === "object") {
+    s.mort = {
+      cause: String(brut.mort.cause || "?").slice(0, 12),
+      quand: num(brut.mort.quand, 0, Date.now() + 60000, Date.now())
+    };
+  }
+  return s;
+}
+
+/* =========================  ACTIONS  ================================ */
+function dire(ui, txt, t, ms) { ui.message = { txt: String(txt).slice(0, 8), fin: t + (ms || 1600) }; }
+
+function nourrir(s, ui, t, friandise) {
+  if (!friandise && s.faim >= 4) { dire(ui, "NON", t); return; }
+  if (friandise) {
+    s.bonheur = Math.min(4, s.bonheur + 1);
+    s.poids = Math.min(99, s.poids + 2);
+    s.nourri++;
+    dire(ui, "MIAM", t);
+    if (s.poids >= 40 && !s.malade) { s.malade = true; s.maladeDepuis = 0; s.soinsRecus = 0; }
+  } else {
+    s.faim = Math.min(4, s.faim + 1);
+    s.poids = Math.min(99, s.poids + 1);
+    s.nourri++;
+    dire(ui, "MIAM", t);
+  }
+}
+
+function jouer(s, ui, t) {
+  var gauche = Math.random() < 0.5;
+  var gagne = (gauche === (ui.pronostic === "G"));
+  if (gagne) {
+    s.bonheur = Math.min(4, s.bonheur + 1);
+    s.poids = Math.max(1, s.poids - 1);
+    s.joue++;
+    dire(ui, "GAGNE", t);
+  } else {
+    dire(ui, "PERDU", t);
+  }
+  ui.dernierJeu = { gagne: gagne, gauche: gauche, t: t };
+}
+
+function soigner(s, ui, t) {
+  if (!s.malade) { dire(ui, "PAS MAL", t); return; }
+  s.soinsRecus++;
+  s.soigne++;
+  if (s.soinsRecus >= 2) {
+    s.malade = false; s.maladeDepuis = 0; s.zeroFaimDepuis = 0; s.cacaSaleDepuis = 0; s.soinsRecus = 0;
+    dire(ui, "GUERI", t);
+  } else {
+    dire(ui, "SOIN", t);
+  }
+}
+
+function nettoyer(s, ui, t) {
+  if (s.cacas === 0) { dire(ui, "PROPRE", t); return; }
+  s.cacas = 0;
+  s.cacaSaleDepuis = 0;
+  s.cacaAcc = 0;
+  dire(ui, "PROPRE", t);
+}
+
+function discipliner(s, ui, t) {
+  var besoinReel = (s.faim === 0) || s.malade || s.cacas >= 2;
+  if (s.discipline >= 4) { dire(ui, "PARFAIT", t); return; }
+  if (besoinReel) { s.bonheur = Math.max(0, s.bonheur - 1); dire(ui, "NON", t); return; }
+  s.discipline = Math.min(4, s.discipline + 1);
+  dire(ui, "BIEN", t);
+}
+
+function besoinActuel(s) {
+  if (s.cacas >= 2) return "CACA";
+  if (s.malade) return "SOIN";
+  if (s.dort) return "DODO";
+  if (s.faim <= 1) return "REPAS";
+  if (s.bonheur <= 1) return "JEU";
+  return "";
+}
+function attireAttention(s) { return besoinActuel(s) !== ""; }
+
+/* appui sur A / B / C */
+function appuyer(s, ui, bouton, t) {
+  var stade = stadeDe(s, t);
+  if (stade === "mort") return;
+
+  if (ui.mode === "principal") {
+    if (bouton === "A") { ui.curseur = (ui.curseur + 1) % 8; ui.curseurT = t; ui.page = 0; return; }
+    if (bouton === "B") {
+      if (stade === "oeuf") { dire(ui, "PATIENTE", t); return; }
+      ui.mode = MODES_ICONE[ui.curseur];
+      ui.page = 0;
+      ui.curseurT = t;
+      ui.message = null;
+      if (ui.mode === "jeu") ui.pronostic = "G";
+      return;
+    }
+    if (bouton === "C") { ui.curseurT = 0; return; }
+    return;
+  }
+
+  /* C annule toujours et ramène à l'écran principal */
+  if (bouton === "C") { ui.mode = "principal"; ui.message = null; return; }
+
+  switch (ui.mode) {
+    case "repas":
+      if (bouton === "A") { ui.choixRepas = ui.choixRepas ? 0 : 1; return; }
+      nourrir(s, ui, t, ui.choixRepas === 1); return;
+    case "lumiere":
+      if (bouton === "B" || bouton === "A") {
+        s.lumEteinte = !s.lumEteinte;
+        dire(ui, s.lumEteinte ? "NON" : "OUI", t, 900);
+      }
+      return;
+    case "jeu":
+      if (bouton === "A") { ui.pronostic = (ui.pronostic === "G" ? "D" : "G"); return; }
+      if (bouton === "B") { jouer(s, ui, t); return; }
+      return;
+    case "medicament":
+      if (bouton === "B") soigner(s, ui, t);
+      return;
+    case "toilette":
+      if (bouton === "B") nettoyer(s, ui, t);
+      return;
+    case "discipline":
+      if (bouton === "B") discipliner(s, ui, t);
+      return;
+    case "statut":
+      if (bouton === "A" || bouton === "B") ui.page = (ui.page + 1) % 4;
+      return;
+    case "attention":
+      return;
+    default:
+      ui.mode = "principal";
+  }
+}
+
+/* =========================  ÉCRANS  ================================= */
+function etatAnim(t) {
+  return {
+    frame: Math.floor(t / 380) % 2,
+    cligne: (t % 4100) < 170,
+    saute: (t % 2600) < 320
+  };
+}
+
+/* dessine la bestiole, centrée, posée sur le bas de la zone de jeu (y=12) */
+function dessineBestiole(ctx, s, t, stade, options) {
+  options = options || {};
+  var sp = SPR[stade];
+  if (!sp || stade === "oeuf" || stade === "mort") return;
+  var a = etatAnim(t);
+  var lignes = options.dos ? sp.dos : (a.frame ? sp.b : sp.a);
+  if (a.cligne) lignes = sp.dos;                 /* clignement = yeux fermés */
+  if (options.triste) lignes = sp.dos;
+  var w = largeurSprite(lignes), h = lignes.length;
+  var x = Math.round((LCD_L - w) / 2) + (options.dx || 0);
+  var y = PET_BAS - h;
+  /* le saut d'allégresse ne doit jamais sortir par le haut du LCD */
+  if (a.saute && s.bonheur >= 3 && !options.dos) y = Math.max(0, y - 1);
+  sprite(ctx, lignes, x, y, !!options.miroir);
+}
+
+function ecranPrincipal(ctx, s, t, stade) {
+  var slots = [[1, 1], [27, 1], [1, 7], [27, 7]];
+  for (var i = 0; i < Math.min(4, s.cacas); i++) sprite(ctx, SPR.caca, slots[i][0], slots[i][1]);
+
+  if (stade === "oeuf") {
+    var oeuf = SPR.oeuf;
+    var w = largeurSprite(oeuf);
+    var reste = DUREES.oeuf - ageDe(s, t);
+    var tremble = (reste < 30) && (Math.floor(t / 200) % 2);
+    sprite(ctx, oeuf, Math.round((LCD_L - w) / 2) + (tremble ? 1 : 0), PET_BAS - oeuf.length);
+    if (reste < 45) {          /* la fissure apparaît avant l'éclosion */
+      px(ctx, 15, 4, FOND); px(ctx, 16, 5, FOND); px(ctx, 15, 6, FOND); px(ctx, 16, 7, FOND);
+    }
+    return;
+  }
+
+  if (s.malade) sprite(ctx, SPR.crane, 27, 0);   /* dans le coin : ne recouvre pas la bestiole */
+
+  if (s.dort) {
+    dessineBestiole(ctx, s, t, stade, { dos: false });
+    sprite(ctx, SPR.zz, 25, 0);
+    return;
+  }
+  dessineBestiole(ctx, s, t, stade, { dos: (s.bonheur === 0 && s.faim > 1) });
+}
+
+/* gabarit commun des écrans secondaires :
+   titre centré en haut (y=0), petit sprite à gauche, mot ou cœurs à droite.
+   Le sprite tient dans x=1..7, le texte commence à x=8 : jamais de recouvrement. */
+function sousEcran(ctx, titre, sp, mot, ySprite, coeursN) {
+  texteCentre(ctx, titre, 0);
+  if (sp) sprite(ctx, sp, 1, ySprite === undefined ? 7 : ySprite);
+  if (coeursN !== undefined && coeursN !== null) coeurs(ctx, coeursN, 8, 6);
+  else if (mot) texte(ctx, String(mot).slice(0, 6).toUpperCase(), 8, 6);
+}
+
+function coeurs(ctx, n, x, y) {
+  for (var i = 0; i < 4; i++) {
+    if (i < n) sprite(ctx, SPR.coeurP, x + i * 6, y);
+    else sprite(ctx, SPR.coeurV, x + i * 6, y);
+  }
+}
+
+function ecranRepas(ctx, s, t, ui) {
+  var friandise = ui.choixRepas === 1;
+  sousEcran(ctx, friandise ? "BONBON" : "REPAS",
+            friandise ? SPR.balle : [".####.", "######", "#....#", ".####."],
+            null, friandise ? 6 : 7,
+            friandise ? s.bonheur : s.faim);
+}
+
+function ecranLumiere(ctx, s, t) {
+  sousEcran(ctx, "LUMIERE", SPR.ampoule, s.lumEteinte ? "NON" : "OUI", 6);
+}
+
+/* l'écran de jeu n'a pas de texte : la bestiole au centre et la flèche du
+   pronostic sur le côté. Le résultat s'affiche en gros (GAGNE / PERDU).   */
+function ecranJeu(ctx, s, t, ui, stade) {
+  var d = ui.dernierJeu;
+  var versGauche = (ui.pronostic === "G");
+  if (d && t - d.t < 2500) versGauche = d.gauche;
+  dessineBestiole(ctx, s, t, stade, { miroir: versGauche });
+  var fleche = ["#...", "##..", "###.", "##..", "#..."];
+  sprite(ctx, fleche, versGauche ? 1 : 27, 3, !versGauche);
+}
+
+function ecranMedicament(ctx, s, t) {
+  sousEcran(ctx, "REMEDE", SPR.pilule, s.malade ? (s.soinsRecus + "/2") : "BIEN", 6);
+}
+
+function ecranToilette(ctx, s, t) {
+  sousEcran(ctx, "TOILET", SPR.caca, s.cacas ? ("CACA " + s.cacas) : "PROPRE", 7);
+}
+
+function ecranDiscipline(ctx, s, t) {
+  texteCentre(ctx, "DISCIP", 0);
+  sprite(ctx, SPR.mega, 2, 7);
+  for (var i = 0; i < 4; i++) {
+    if (i < s.discipline) bloc(ctx, 9 + i * 5, 7, 3, 4, ENCRE);
+    else { bloc(ctx, 9 + i * 5, 7, 3, 1, ENCRE); bloc(ctx, 9 + i * 5, 10, 3, 1, ENCRE); bloc(ctx, 9 + i * 5, 7, 1, 4, ENCRE); }
+  }
+}
+
+function ecranStatut(ctx, s, t, ui) {
+  var ans = Math.floor(ageDe(s, t) / JOUR);
+  if (ui.page === 0) {
+    texteCentre(ctx, "AGE " + ans, 0);
+    texteCentre(ctx, "PDS " + s.poids, 6);
+  } else if (ui.page === 1) {
+    texte(ctx, "FAIM", 1, 0);
+    coeurs(ctx, s.faim, 7, 6);
+  } else if (ui.page === 2) {
+    texte(ctx, "JOIE", 1, 0);
+    coeurs(ctx, s.bonheur, 7, 6);
+  } else {
+    texte(ctx, "DISC", 1, 0);
+    for (var i = 0; i < 4; i++) {
+      if (i < s.discipline) bloc(ctx, 7 + i * 5, 7, 3, 4, ENCRE);
+      else { bloc(ctx, 7 + i * 5, 7, 3, 1, ENCRE); bloc(ctx, 7 + i * 5, 10, 3, 1, ENCRE); bloc(ctx, 7 + i * 5, 7, 1, 4, ENCRE); }
+    }
+  }
+}
+
+function ecranAttention(ctx, s, t) {
+  var besoin = besoinActuel(s);
+  var sp = besoin === "CACA" ? SPR.caca : (besoin === "SOIN" ? SPR.crane : SPR.coeurP);
+  sousEcran(ctx, "BESOIN", sp, besoin || "RIEN", 7);
+}
+
+function ecranMort(ctx, s, t, ui) {
+  var quand = s.mort ? s.mort.quand : t;
+  var ans = Math.floor(Math.max(0, (quand - s.naissance) / 1000) / JOUR);
+  sprite(ctx, SPR.tombe, Math.round((LCD_L - 9) / 2), 0);
+  if (ui.appuiLong > 0) {
+    /* barre de progression de l'appui long qui relance un œuf */
+    var p = Math.min(1, ui.appuiLong);
+    texteCentre(ctx, "TENIR", 9);
+    bloc(ctx, 4, 15, 24, 1, FOND);
+    bloc(ctx, 4, 15, Math.max(1, Math.round(24 * p)), 1, ENCRE);
+  } else if (Math.floor(t / 900) % 2 === 0) {
+    texteCentre(ctx, "TENIR", 9);
+  } else {
+    texteCentre(ctx, "AGE " + ans, 9);
+  }
+}
+
+function rangeeIcones(ctx, s, t, ui, stade) {
+  var besoin = attireAttention(s);
+  for (var i = 0; i < 8; i++) {
+    var x = i * 4, y = ICONE_Y;
+    if (i === 7 && besoin && (Math.floor(t / 420) % 2 === 0)) continue;  /* alerte clignotante */
+    /* le curseur reste visible même sur l'œuf : le tactile doit toujours
+       répondre visiblement, même quand les icônes n'ont pas encore d'effet */
+    var choisi = (ui.mode === "principal") && (ui.curseur === i) && (t - ui.curseurT < 6000);
+    if (choisi) {
+      bloc(ctx, x, y, 4, 4, ENCRE);
+      sprite(ctx, ICONES[i], x, y, false, FOND);
+    } else {
+      sprite(ctx, ICONES[i], x, y);
+    }
+  }
+}
+
+function dessiner(ctx, s, t, ui) {
+  fond(ctx);
+  var stade = stadeDe(s, t);
+  if (stade === "mort") { ecranMort(ctx, s, t, ui); return; }
+
+  if (ui.message && t < ui.message.fin) {
+    texteCentre(ctx, ui.message.txt, 4);
+  } else {
+    if (ui.message) ui.message = null;
+    switch (ui.mode) {
+      case "repas":      ecranRepas(ctx, s, t, ui); break;
+      case "lumiere":    ecranLumiere(ctx, s, t); break;
+      case "jeu":        ecranJeu(ctx, s, t, ui, stade); break;
+      case "medicament": ecranMedicament(ctx, s, t); break;
+      case "toilette":   ecranToilette(ctx, s, t); break;
+      case "discipline": ecranDiscipline(ctx, s, t); break;
+      case "statut":     ecranStatut(ctx, s, t, ui); break;
+      case "attention":  ecranAttention(ctx, s, t); break;
+      default:           ecranPrincipal(ctx, s, t, stade);
+    }
+  }
+  rangeeIcones(ctx, s, t, ui, stade);
+}
+
+/* =========================  APPLICATION  ============================ */
+function demarrerApplication() {
+  if (window.__tamaDemarre) return;
+  window.__tamaDemarre = true;
+
+  var cv = document.getElementById("lcd");
+  var ctx = cv.getContext("2d");
+  ctx.imageSmoothingEnabled = false;
+
+  var CLE = new URLSearchParams(location.search).get("k") || "";
+  var BASE = location.pathname.replace(/\/apps\/.*$/, "").replace(/\/$/, "");
+  var URL_KV = BASE + "/a/" + CLE + "/kv/tamagotchi";
+
+  var s = null;
+  var ui = {
+    mode: "principal", curseur: 0, curseurT: 0, page: 0,
+    choixRepas: 0, pronostic: "G", message: null, dernierJeu: null, appuiLong: 0
+  };
+  var enCours = false, minuterieLongue = null, dernierDessin = 0;
+
+  /* --- le LCD prend le plus grand facteur ENTIER qui rentre -------------
+     La coque occupe 100 % du viewport : on mesure la place réellement
+     disponible dans #corps, on en déduit un facteur entier, et le canvas
+     est dimensionné en conséquence (32*k x 16*k). Aucun pixel déformé.  */
+  function appliquerRendu(mode) {
+    RENDU.hd = (mode === "hd");
+    RENDU.k = RENDU.hd ? ECHELLE : 1;
+    cv.width = LCD_L * RENDU.k;          /* redimensionner remet la matrice à zéro */
+    cv.height = LCD_H * RENDU.k;
+    cv.style.width = (LCD_L * ECHELLE) + "px";
+    cv.style.height = (LCD_H * ECHELLE) + "px";
+    cv.style.imageRendering = RENDU.hd ? "auto" : "pixelated";
+    ctx.imageSmoothingEnabled = RENDU.hd;
+    ctx.setTransform(RENDU.k, 0, 0, RENDU.k, 0, 0);
+    majEtiquetteMode();
+  }
+
+  function ajuster() {
+    var coque = document.getElementById("coque");
+    var corps = document.getElementById("corps");
+    var panneau = document.getElementById("panneau");
+    var cadre = document.getElementById("cadre");
+    if (!coque || !corps || !panneau || !cadre) return;
+    var styleCorps = getComputedStyle(corps);
+    var styleCadre = getComputedStyle(cadre);
+    var ecart = parseFloat(styleCorps.columnGap || styleCorps.gap) || 0;
+    var pad = parseFloat(styleCadre.paddingLeft) || 0;
+    var dispoL = corps.clientWidth - panneau.offsetWidth - ecart - 2 * pad - 2;
+    var dispoH = corps.clientHeight - 2 * pad - 2;
+    var k = Math.floor(Math.min(dispoL / LCD_L, dispoH / LCD_H));
+    if (!isFinite(k)) k = ECHELLE_MINI;
+    k = Math.max(ECHELLE_MINI, Math.min(40, k));
+    if (k !== ECHELLE || cv.width !== LCD_L * RENDU.k) {
+      ECHELLE = k;
+      appliquerRendu(RENDU.hd ? "hd" : "fidele");
+    }
+  }
+  window.addEventListener("resize", ajuster);
+  window.addEventListener("orientationchange", ajuster);
+
+  /* --- basculement FIDÈLE / HD (mémorisé) --- */
+  var btnMode = document.getElementById("mode");
+  function lireMode() {
+    try { return localStorage.getItem(CLE_RENDU) === "hd" ? "hd" : "fidele"; }
+    catch (e) { return "fidele"; }
+  }
+  function majEtiquetteMode() {
+    if (btnMode) btnMode.textContent = RENDU.hd ? "HD" : "FID";
+  }
+  function basculerMode() {
+    var m = RENDU.hd ? "fidele" : "hd";
+    try { localStorage.setItem(CLE_RENDU, m); } catch (e) {}
+    appliquerRendu(m);
+    dessiner(ctx, s, Date.now(), ui);
+  }
+  if (btnMode) {
+    btnMode.addEventListener("pointerdown", function (ev) {
+      ev.preventDefault(); ev.stopPropagation();
+      btnMode.classList.add("pousse");
+      basculerMode();
+    }, { passive: false });
+    ["pointerup", "pointercancel", "pointerleave"].forEach(function (evn) {
+      btnMode.addEventListener(evn, function () { btnMode.classList.remove("pousse"); });
+    });
+  }
+
+  /* double-tap sur la coque = même basculement */
+  var dernierTap = 0;
+  var coque = document.getElementById("coque");
+  coque.addEventListener("pointerdown", function (ev) {
+    var c = ev.target;
+    if (c && c.closest && c.closest(".zone, #mode")) return;
+    var t = Date.now();
+    if (t - dernierTap < 380) { dernierTap = 0; basculerMode(); }
+    else dernierTap = t;
+  }, { passive: true });
+
+  /* --- LED d'attention : opacité seule (aucun filtre coûteux) ---
+     Le sommeil n'est pas une demande d'attention : sinon la LED
+     clignoterait toute la nuit.                                       */
+  var led = document.getElementById("led"), ledAllumee = null;
+  function majLed() {
+    var besoin = s.mort ? "" : besoinActuel(s);
+    var a = (besoin !== "" && besoin !== "DODO");
+    if (a !== ledAllumee) {
+      ledAllumee = a;
+      if (led && led.classList) led.classList.toggle("alerte", a);
+    }
+  }
+
+  /* --- persistance --- */
+  function instantane() { return JSON.stringify(s); }
+
+  function sauver() {
+    try { localStorage.setItem("tamagotchi", instantane()); } catch (e) {}
+    if (!CLE || enCours) return;
+    enCours = true;
+    fetch(URL_KV, { method: "POST", headers: { "Content-Type": "application/json" }, body: instantane() })
+      .catch(function () {}).then(function () { enCours = false; });
+  }
+  function sauverSync() {
+    try { localStorage.setItem("tamagotchi", instantane()); } catch (e) {}
+    if (!CLE) return;
+    try {
+      if (navigator.sendBeacon) {
+        navigator.sendBeacon(URL_KV, new Blob([instantane()], { type: "application/json" }));
+      }
+    } catch (e) {}
+  }
+  function lireLocal() {
+    try {
+      var brut = localStorage.getItem("tamagotchi");
+      return brut ? JSON.parse(brut) : null;
+    } catch (e) { return null; }
+  }
+  function choisirMeilleur(a, b) {
+    /* entre le serveur et la copie locale, on garde l'état le plus
+       récemment simulé (t0), pas le plus récemment né : une copie locale
+       laissée par une session précédente ne doit pas écraser un état
+       plus frais venu du pont. */
+    if (!a) return b;
+    if (!b) return a;
+    if (a.t0 !== b.t0) return a.t0 > b.t0 ? a : b;
+    return (a.naissance >= b.naissance) ? a : b;
+  }
+
+  async function lireDistant() {
+    if (!CLE) return null;
+    var ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    var minuteur = setTimeout(function () { if (ctrl) ctrl.abort(); }, 2500);
+    try {
+      var r = await fetch(URL_KV, { cache: "no-store", signal: ctrl ? ctrl.signal : undefined });
+      var txt = r.ok ? await r.text() : "";
+      clearTimeout(minuteur);
+      if (!txt || !txt.trim() || txt.trim() === "{}") return null;
+      return JSON.parse(txt);
+    } catch (e) { clearTimeout(minuteur); return null; }
+  }
+
+  async function charger() {
+    var distant = await lireDistant();
+    var brut = choisirMeilleur(assainir(distant), assainir(lireLocal()));
+    var maintenant = Date.now();
+    if (brut) {
+      s = brut;
+      /* on rejoue tout le temps passé hors écran */
+      var dt = (maintenant - s.t0) / 1000;
+      if (!isFinite(dt) || dt < 0) dt = 0;
+      avancer(s, dt);
+      if (!s.mort) s.t0 = maintenant;
+    } else {
+      s = etatNeuf(maintenant);
+    }
+  }
+
+  function relancerOeuf() {
+    var maintenant = Date.now();
+    s = etatNeuf(maintenant);
+    ui.mode = "principal";
+    ui.curseur = 0;
+    ui.page = 0;
+    ui.message = null;
+    ui.dernierJeu = null;
+    ui.appuiLong = 0;
+    sauver();
+  }
+
+  /* --- boutons --- */
+  var boutons = {
+    A: document.getElementById("bA"),
+    B: document.getElementById("bB"),
+    C: document.getElementById("bC")
+  };
+
+  Object.keys(boutons).forEach(function (nom) {
+    var el = boutons[nom];
+    if (!el) return;
+    el.addEventListener("pointerdown", function (ev) {
+      ev.preventDefault();
+      if (ev.stopPropagation) ev.stopPropagation();
+      el.classList.add("pousse");
+      var t = Date.now();
+      var dt = (t - s.t0) / 1000;
+      if (dt > 0) avancer(s, dt);
+
+      if (stadeDe(s, t) === "mort") {
+        /* appui long (1,2 s) = nouvel œuf, comme A+C sur l'original */
+        var debut = t;
+        ui.appuiLong = 0.001;
+        minuterieLongue = setInterval(function () {
+          var d = Date.now() - debut;
+          ui.appuiLong = d / 1200;
+          if (d >= 1200) {
+            clearInterval(minuterieLongue);
+            minuterieLongue = null;
+            relancerOeuf();
+          }
+        }, 60);
+        return;
+      }
+      appuyer(s, ui, nom, t);
+    }, { passive: false });
+
+    ["pointerup", "pointercancel", "pointerleave"].forEach(function (evn) {
+      el.addEventListener(evn, function (ev) {
+        if (ev && ev.preventDefault) ev.preventDefault();
+        el.classList.remove("pousse");
+        if (minuterieLongue) {
+          clearInterval(minuterieLongue);
+          minuterieLongue = null;
+          ui.appuiLong = 0;
+        }
+      }, { passive: false });
+    });
+  });
+
+  /* --- boucle ---
+     Le dessin passe par requestAnimationFrame, mais la simulation ET la
+     sauvegarde ne doivent pas en dépendre : un kiosque qui passe la page en
+     arrière-plan gèle les rAF, et l'état cesserait d'avancer. On garde donc
+     un minuteur indépendant pour avancer le temps et pour sauvegarder.     */
+  function rafraichirEtat() {
+    var maintenant = Date.now();
+    var dt = (maintenant - s.t0) / 1000;
+    if (isFinite(dt) && dt > 0) avancer(s, dt);
+  }
+
+  function boucle() {
+    var maintenant = Date.now();
+    rafraichirEtat();
+    /* ~30 images/s : assez pour les animations 380 ms, deux fois moins de
+       travail pour le processeur de l'écran (1 Go de RAM). */
+    if (maintenant - dernierDessin >= 32) {
+      dernierDessin = maintenant;
+      majLed();
+      dessiner(ctx, s, maintenant, ui);
+    }
+    requestAnimationFrame(boucle);
+  }
+
+  setInterval(rafraichirEtat, 2000);
+  setInterval(function () { sauver(); }, 15000);
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) { var d = (Date.now() - s.t0) / 1000; if (d > 0) avancer(s, d); sauverSync(); }
+  });
+  window.addEventListener("pagehide", function () { var d = (Date.now() - s.t0) / 1000; if (d > 0) avancer(s, d); sauverSync(); });
+  window.addEventListener("beforeunload", function () { sauverSync(); });
+
+  /* kiosque tactile : pas de menu contextuel, pas de zoom, pas de scroll */
+  document.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+  document.addEventListener("gesturestart", function (e) { e.preventDefault(); });
+  document.addEventListener("touchmove", function (e) { e.preventDefault(); }, { passive: false });
+
+  ctx.imageSmoothingEnabled = false;
+
+  appliquerRendu(lireMode());
+
+  charger().then(function () {
+    ajuster();
+    document.body.style.visibility = "visible";
+    requestAnimationFrame(boucle);
+  });
+
+  /* petite prise de contrôle pour vérifier/dépanner à distance :
+     __tama.etat() renvoie l'état courant, __tama.vieillir(heures) le replace
+     à un âge donné. Rien n'est modifié d'autre. */
+  window.__tama = {
+    etat: function () { return s; },
+    ui: ui,
+    vieillir: function (heures) { s.naissance = Date.now() - heures * 3600000; s.mort = null; return s; },
+    rendre: function () { dessiner(ctx, s, Date.now(), ui); },
+    rendu: function (m) {
+      if (m === "hd" || m === "fidele") {
+        try { localStorage.setItem(CLE_RENDU, m); } catch (e) {}
+        appliquerRendu(m);
+        dessiner(ctx, s, Date.now(), ui);
+      }
+      return { hd: RENDU.hd, k: RENDU.k, echelle: ECHELLE };
+    }
+  };
+}
+
+if (typeof document !== "undefined" && typeof window !== "undefined") {
+  demarrerApplication();
+}
+</script>
+</body>
+</html>

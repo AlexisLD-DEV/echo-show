@@ -1,0 +1,795 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Marée</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; height: 100%; width: 100%;
+    overflow: hidden; background: #04141f;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #c {
+    position: fixed; inset: 0; display: block;
+    width: 100vw; height: 100vh;
+    touch-action: none;
+    -webkit-user-select: none; user-select: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="c" width="480" height="240"></canvas>
+<script>
+(function () {
+  'use strict';
+
+  /* ------------------------------------------------------------ pont / KV */
+  var CLE = '';
+  try { CLE = new URLSearchParams(location.search).get('k') || ''; } catch (e) { CLE = ''; }
+  var BASE = location.pathname.replace(/\/apps\/.*$/, '').replace(/\/$/, '');
+  var KV = BASE + '/a/' + CLE + '/kv/maree';
+
+  /* --------------------------------------------------------------- utilitaires */
+  function borne(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  function fin(v) { return typeof v === 'number' && isFinite(v); }
+
+  /* 12 480 : chiffres fins, groupés par la lumière */
+  function nombre(n) {
+    var s = String(Math.floor(fin(n) ? n : 0)), out = '', c = 0, i, ch;
+    for (i = s.length - 1; i >= 0; i--) {
+      ch = s.charAt(i);
+      out = ch + out;
+      if (ch >= '0' && ch <= '9') {
+        c++;
+        if (c % 3 === 0 && i > 0) out = ' ' + out;
+      }
+    }
+    return out;
+  }
+
+  function mulberry(g) {
+    var s = (g >>> 0) || 0x9e3779b9;
+    return function () {
+      s = (s + 0x6D2B79F5) >>> 0;
+      var t = s;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  var W = 480, H = 240;
+  var CV = document.getElementById('c');
+  var ctx = CV.getContext('2d', { alpha: false });
+  CV.width = W; CV.height = H;
+
+  var etat = { score: 0, record: 0, mult: 1, cible: 3, graine: (Date.now() >>> 0) };
+  var rnd = mulberry(etat.graine);
+  var CIBLE_P = 58;
+  var tempsSauve = 0;
+
+  var monde = {
+    t: 0,
+    meduses: [],
+    plancton: [],
+    ondes: [],
+    corail: null,
+    prochainCorail: 26 + rnd() * 22,
+    aimant: 0,
+    flash: 0,
+    renaissance: 0,
+    blobs: [
+      { x0: 0.24 * W, y0: 0.30 * H, ax: 46, ay: 20, s: 190, ph: 0.0, cor: 0 },
+      { x0: 0.68 * W, y0: 0.62 * H, ax: 38, ay: 26, s: 230, ph: 2.1, cor: 1 },
+      { x0: 0.48 * W, y0: 0.90 * H, ax: 52, ay: 14, s: 205, ph: 4.3, cor: 0 }
+    ]
+  };
+
+  /* ----------------------------------------------------------- sprites doux */
+  function toile(w, h) {
+    var cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    return cv;
+  }
+
+  function halo(r, g, b, taille, op) {
+    var cv = toile(taille, taille), c = cv.getContext('2d');
+    var ctr = taille / 2;
+    var gr = c.createRadialGradient(ctr, ctr, 0, ctr, ctr, ctr);
+    gr.addColorStop(0, 'rgba(' + r + ',' + g + ',' + b + ',' + op + ')');
+    gr.addColorStop(0.30, 'rgba(' + r + ',' + g + ',' + b + ',' + (op * 0.44) + ')');
+    gr.addColorStop(0.62, 'rgba(' + r + ',' + g + ',' + b + ',' + (op * 0.13) + ')');
+    gr.addColorStop(1, 'rgba(' + r + ',' + g + ',' + b + ',0)');
+    c.fillStyle = gr;
+    c.beginPath(); c.arc(ctr, ctr, ctr, 0, 6.2832); c.fill();
+    return cv;
+  }
+
+  /* cloche de méduse : dôme + bord festonné, adouci par 3 passes (jamais de blur) */
+  function cloche(cInt, cMoy, cBord) {
+    var S = 96, cv = toile(S, S), c = cv.getContext('2d');
+    var cx = S / 2, cy = S / 2, R = 32;
+
+    function chemin(r) {
+      c.beginPath();
+      c.arc(cx, cy, r, Math.PI, Math.PI * 2, false);
+      var n = 5, pas = 2 * r / n, x0 = cx + r, i, x1, creux;
+      for (i = 0; i < n; i++) {
+        x1 = x0 - pas;
+        creux = cy + r * (0.13 + 0.10 * (i % 2));
+        c.quadraticCurveTo(x0 - pas * 0.5, creux, x1, cy);
+        x0 = x1;
+      }
+      c.closePath();
+    }
+
+    var passes = [[1.18, 0.13], [1.07, 0.22], [0.96, 0.52]], k, r, gr;
+    for (k = 0; k < passes.length; k++) {
+      r = R * passes[k][0];
+      chemin(r);
+      gr = c.createRadialGradient(cx, cy - r * 0.42, r * 0.05, cx, cy + r * 0.18, r * 1.06);
+      gr.addColorStop(0, cInt);
+      gr.addColorStop(0.38, cMoy);
+      gr.addColorStop(0.80, cBord);
+      gr.addColorStop(1, 'rgba(4,20,31,0)');
+      c.globalAlpha = passes[k][1];
+      c.fillStyle = gr;
+      c.fill();
+    }
+    c.globalAlpha = 1;
+
+    c.globalCompositeOperation = 'lighter';
+    c.globalAlpha = 0.42;
+    c.strokeStyle = 'rgba(217,247,239,0.75)';
+    c.lineWidth = 1.5;
+    c.beginPath(); c.arc(cx, cy, R * 0.93, Math.PI * 1.10, Math.PI * 1.90); c.stroke();
+    c.globalAlpha = 0.20;
+    c.lineWidth = 1.0;
+    c.beginPath(); c.arc(cx, cy, R * 0.72, Math.PI * 1.04, Math.PI * 1.96); c.stroke();
+
+    /* organes : taches laiteuses diffuses, jamais nettes */
+    var i2, a2, rr, g3;
+    for (i2 = 0; i2 < 4; i2++) {
+      a2 = Math.PI * (1.15 + i2 * 0.23);
+      rr = R * (0.26 + 0.10 * (i2 % 2));
+      var px = cx + Math.cos(a2) * R * 0.48;
+      var py = cy + Math.sin(a2) * R * 0.34;
+      g3 = c.createRadialGradient(px, py, 0, px, py, rr);
+      g3.addColorStop(0, 'rgba(232,252,246,0.5)');
+      g3.addColorStop(0.55, 'rgba(200,245,238,0.16)');
+      g3.addColorStop(1, 'rgba(200,245,238,0)');
+      c.globalAlpha = 0.85;
+      c.fillStyle = g3;
+      c.beginPath(); c.arc(px, py, rr, 0, 6.2832); c.fill();
+    }
+    c.globalAlpha = 1;
+    return cv;
+  }
+
+  var SP_TEAL = halo(127, 227, 212, 48, 0.95);
+  var SP_PALE = halo(217, 247, 239, 48, 0.95);
+  var SP_CORAIL = halo(255, 143, 122, 48, 0.95);
+  var CLOCHE_TEAL = cloche('rgba(226,250,244,0.62)', 'rgba(127,227,212,0.40)', 'rgba(30,143,158,0.20)');
+  var CLOCHE_CORAIL = cloche('rgba(255,198,180,0.72)', 'rgba(255,143,122,0.54)', 'rgba(186,74,58,0.26)');
+
+  /* --------------------------------------------------------- fond profond */
+  var FOND = (function () {
+    var cv = toile(W, H), c = cv.getContext('2d');
+    var gr = c.createLinearGradient(0, 0, 0, H);
+    gr.addColorStop(0, '#04141f');
+    gr.addColorStop(0.32, '#072c3a');
+    gr.addColorStop(0.66, '#0b3a4a');
+    gr.addColorStop(1, '#051b26');
+    c.fillStyle = gr;
+    c.fillRect(0, 0, W, H);
+
+    c.globalCompositeOperation = 'lighter';
+    var h, r, g2;
+    var decors = [
+      [0.74, 0.28, 200, 0.11, 127, 227, 212],
+      [0.16, 0.66, 240, 0.085, 30, 143, 158],
+      [0.52, 0.95, 220, 0.06, 127, 227, 212],
+      [0.40, 0.14, 150, 0.05, 217, 247, 239]
+    ];
+    for (h = 0; h < decors.length; h++) {
+      var d = decors[h];
+      r = d[2];
+      g2 = c.createRadialGradient(d[0] * W, d[1] * H, 0, d[0] * W, d[1] * H, r);
+      g2.addColorStop(0, 'rgba(' + d[4] + ',' + d[5] + ',' + d[6] + ',' + d[3] + ')');
+      g2.addColorStop(0.5, 'rgba(' + d[4] + ',' + d[5] + ',' + d[6] + ',' + (d[3] * 0.38) + ')');
+      g2.addColorStop(1, 'rgba(' + d[4] + ',' + d[5] + ',' + d[6] + ',0)');
+      c.fillStyle = g2;
+      c.beginPath(); c.arc(d[0] * W, d[1] * H, r, 0, 6.2832); c.fill();
+    }
+
+    c.globalCompositeOperation = 'source-over';
+    var vg = c.createRadialGradient(W * 0.5, H * 0.42, Math.min(W, H) * 0.20,
+                                   W * 0.5, H * 0.42, Math.max(W, H) * 0.74);
+    vg.addColorStop(0, 'rgba(4,20,31,0)');
+    vg.addColorStop(1, 'rgba(4,20,31,0.66)');
+    c.fillStyle = vg;
+    c.fillRect(0, 0, W, H);
+    return cv;
+  })();
+
+  /* ------------------------------------------------- champ de courant (sinus) */
+  function champ(x, y, t) {
+    var vx = Math.sin(y * 0.031 + t * 0.19) * 8.5
+           + Math.sin(y * 0.083 - t * 0.12 + x * 0.017) * 3.4
+           + Math.cos(x * 0.047 + t * 0.08) * 2.4;
+    var vy = Math.cos(x * 0.028 - t * 0.16) * 6.5
+           + Math.sin(x * 0.068 + t * 0.10 + y * 0.021) * 2.8
+           + Math.sin(t * 0.27 + x * 0.019) * 1.6;
+    return [vx, vy];
+  }
+
+  /* --------------------------------------------------------------- plancton */
+  function planctonNeuf(x, y, vx, vy) {
+    var p = {
+      x: fin(x) ? borne(x, 7, W - 7) : rnd() * W,
+      y: fin(y) ? borne(y, 7, H - 7) : rnd() * H,
+      vx: fin(vx) ? vx : 0,
+      vy: fin(vy) ? vy : 0,
+      ph: rnd() * 6.2832,
+      taille: 1.1 + rnd() * 1.5,
+      pale: rnd() < 0.42
+    };
+    return p;
+  }
+
+  function planctonAuBord() {
+    var cote = Math.floor(rnd() * 4), x, y, vx, vy, v = 8 + rnd() * 10;
+    if (cote === 0) { x = 4; y = rnd() * H; vx = v; vy = (rnd() - 0.5) * 6; }
+    else if (cote === 1) { x = W - 4; y = rnd() * H; vx = -v; vy = (rnd() - 0.5) * 6; }
+    else if (cote === 2) { x = rnd() * W; y = 4; vx = (rnd() - 0.5) * 6; vy = v; }
+    else { x = rnd() * W; y = H - 4; vx = (rnd() - 0.5) * 6; vy = -v; }
+    return planctonNeuf(x, y, vx, vy);
+  }
+
+  /* --------------------------------------------------------------- méduses */
+  function meduseNeuve(x, y, r0) {
+    var r = borne(r0 || (9 + rnd() * 3.6), 6, 16);
+    return {
+      x: borne(fin(x) ? x : W * 0.5, 26, W - 26),
+      y: borne(fin(y) ? y : H * 0.5, 34, H - 40),
+      r: r, base: r,
+      ph: rnd() * 6.2832,
+      t: rnd() * 4,
+      vx: (rnd() - 0.5) * 9,
+      vy: (rnd() - 0.5) * 7,
+      tint: 0, eaten: 0, gonfle: 1, alpha: 1, mort: false, repos: 0
+    };
+  }
+
+  /* ---------------------------------------------------------------- ondes */
+  function onde(x, y, rMax, duree, type) {
+    if (!fin(x) || !fin(y)) return;
+    monde.ondes.push({
+      x: x, y: y, r: 4,
+      vr: (rMax - 4) / duree,
+      duree: duree, vie: 0, type: type || 'tap'
+    });
+    if (monde.ondes.length > 14) monde.ondes.shift();
+  }
+
+  /* ------------------------------------------------------------- captures */
+  function absorbe(i, m) {
+    monde.plancton.splice(i, 1);
+    etat.score += etat.mult;
+    if (etat.score > etat.record) etat.record = etat.score;
+    m.r = Math.min(m.base * 1.95, m.r + 0.38);
+    m.tint = Math.min(1, m.tint + 0.052);
+    m.eaten++;
+    if (m.eaten >= 6 && m.r > m.base * 1.40 && monde.meduses.length < 8) divise(m);
+  }
+
+  function divise(m) {
+    /* l'enfant part à l'écart : la division doit se lire, pas se deviner */
+    var ang = rnd() * 6.2832, dd = m.r * 1.7 + 12;
+    var enfant = meduseNeuve(m.x + Math.cos(ang) * dd,
+                             m.y + Math.sin(ang) * dd * 0.55 + 8,
+                             m.base * 0.82);
+    enfant.gonfle = 1.35;
+    enfant.vx = m.vx + Math.cos(ang) * 26;
+    enfant.vy = m.vy + Math.sin(ang) * 16 + 9;
+    monde.meduses.push(enfant);
+    m.r = m.base * 0.88;
+    m.tint = 0;
+    m.eaten = 0;
+    m.gonfle = 1.18;
+    onde(m.x, m.y + m.r * 0.3, m.r * 5.4, 1.05, 'division');
+    onde(enfant.x, enfant.y + enfant.r * 0.3, enfant.r * 3.4, 0.85, 'douce');
+  }
+
+  function gonfleMeduse(m) {
+    m.gonfle = 1.55;
+    m.repos = 2.8;   /* digestion : pas de nuée en rafale, le bonus reste un bonus */
+    m.r = Math.min(m.base * 1.95, m.r + 0.75);
+    etat.score += etat.mult;
+    if (etat.score > etat.record) etat.record = etat.score;
+    var n = 12, i, a, d, p;
+    for (i = 0; i < n; i++) {
+      a = rnd() * 6.2832;
+      d = 8 + rnd() * 34;
+      p = planctonNeuf(m.x + Math.cos(a) * d, m.y + m.r * 0.2 + Math.sin(a) * d * 0.7,
+                       Math.cos(a) * (14 + rnd() * 26), Math.sin(a) * (12 + rnd() * 22));
+      monde.plancton.push(p);
+    }
+    while (monde.plancton.length > 150) monde.plancton.shift();
+    onde(m.x, m.y + m.r * 0.2, m.r * 3.4, 0.75, 'douce');
+    monde.aimant = Math.max(monde.aimant, 1.0);
+  }
+
+  /* ------------------------------------------------------------- mises à jour */
+  function majPlancton(dt, t) {
+    var P = monde.plancton, Ms = monde.meduses;
+    var boost = monde.aimant > 0 ? 2.1 : 1;
+    var i, j, p, m, v, k, dx, dy, d2, d, f, rayon, cy, pris, vm;
+    for (i = P.length - 1; i >= 0; i--) {
+      p = P[i];
+      v = champ(p.x, p.y, t);
+      k = Math.min(1, dt * 1.8);
+      p.vx += (v[0] - p.vx) * k;
+      p.vy += (v[1] - p.vy) * k;
+
+      pris = false;
+      for (j = 0; j < Ms.length; j++) {
+        m = Ms[j];
+        if (m.mort) continue;
+        cy = m.y + m.r * 0.30;
+        dx = m.x - p.x; dy = cy - p.y;
+        rayon = m.r * 2.1 + 13;
+        d2 = dx * dx + dy * dy;
+        if (d2 < rayon * rayon) {
+          d = Math.sqrt(d2) + 0.01;
+          f = (1 - d / rayon) * 26 * boost;
+          p.vx += (dx / d) * f * dt;
+          p.vy += (dy / d) * f * dt;
+          if (d < m.r * 0.80 + 1.5) { absorbe(i, m); pris = true; break; }
+        }
+      }
+      if (pris) continue;
+
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+
+      if (p.x < 6) { p.x = 6; p.vx = Math.abs(p.vx) * 0.55; }
+      else if (p.x > W - 6) { p.x = W - 6; p.vx = -Math.abs(p.vx) * 0.55; }
+      if (p.y < 6) { p.y = 6; p.vy = Math.abs(p.vy) * 0.55; }
+      else if (p.y > H - 6) { p.y = H - 6; p.vy = -Math.abs(p.vy) * 0.55; }
+
+      if (!fin(p.x)) p.x = W * 0.5;
+      if (!fin(p.y)) p.y = H * 0.5;
+      if (!fin(p.vx)) p.vx = 0;
+      if (!fin(p.vy)) p.vy = 0;
+
+      vm = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
+      if (vm > 190) { p.vx *= 190 / vm; p.vy *= 190 / vm; }
+    }
+
+    /* la colonne se repeuple lentement (2 planctons/s max) : la capture reste un
+       événement, pas un aspirateur — et le banc ne s'épuise jamais */
+    var manque = CIBLE_P - P.length;
+    if (manque > 0) {
+      monde.renaissance += dt * 2.2;
+      while (monde.renaissance >= 1 && P.length < CIBLE_P) {
+        monde.renaissance -= 1;
+        P.push(planctonAuBord());
+      }
+      if (monde.renaissance > 3) monde.renaissance = 3;
+    } else if (monde.renaissance > 0) {
+      monde.renaissance = 0;
+    }
+  }
+
+  function majMeduses(dt, t) {
+    var Ms = monde.meduses, i, m, v, k, mg, j, vivantes = 0, petite = null, dejaMorte = false;
+    for (i = Ms.length - 1; i >= 0; i--) {
+      m = Ms[i];
+      m.t += dt;
+      v = champ(m.x, m.y, t * 0.55 + 11);
+      k = Math.min(1, dt * 0.9);
+      m.vx += (v[0] * 0.55 - m.vx) * k;
+      m.vy += (v[1] * 0.45 - m.vy) * k;
+      m.vy -= Math.sin(m.t * 1.85 + m.ph) * 1.1 * dt;
+      m.x += m.vx * dt;
+      m.y += m.vy * dt;
+      m.gonfle += (1 - m.gonfle) * Math.min(1, dt * 2.4);
+      if (m.repos > 0) m.repos = Math.max(0, m.repos - dt);
+
+      mg = m.r * 1.15;
+      if (m.x < mg) { m.x = mg; m.vx = Math.abs(m.vx) * 0.5; }
+      if (m.x > W - mg) { m.x = W - mg; m.vx = -Math.abs(m.vx) * 0.5; }
+      if (m.y < mg + 6) { m.y = mg + 6; m.vy = Math.abs(m.vy) * 0.5; }
+      if (m.y > H - mg * 0.6 - 4) { m.y = H - mg * 0.6 - 4; m.vy = -Math.abs(m.vy) * 0.5; }
+      if (!fin(m.x) || !fin(m.y)) { m.x = W * 0.5; m.y = H * 0.5; m.vx = 0; m.vy = 0; }
+      if (!fin(m.vx)) m.vx = 0;
+      if (!fin(m.vy)) m.vy = 0;
+      if (!fin(m.r)) m.r = m.base;
+
+      if (m.mort) {
+        m.alpha -= dt * 0.7;
+        if (m.alpha <= 0.02) Ms.splice(i, 1);
+      }
+    }
+
+    for (j = 0; j < Ms.length; j++) {
+      if (Ms[j].mort) { dejaMorte = true; continue; }
+      vivantes++;
+      if (!petite || Ms[j].r < petite.r) petite = Ms[j];
+    }
+    /* la population redescend doucement vers la cible : jamais plus de 8, jamais 0 */
+    if (vivantes > etat.cible + 2 && vivantes > 1 && !dejaMorte && petite) petite.mort = true;
+  }
+
+  function majOndes(dt) {
+    var O = monde.ondes, i, o;
+    for (i = O.length - 1; i >= 0; i--) {
+      o = O[i];
+      o.vie += dt;
+      o.r += o.vr * dt;
+      if (o.vie >= o.duree || !fin(o.r)) O.splice(i, 1);
+    }
+  }
+
+  function majCorail(dt) {
+    var c = monde.corail;
+    if (c) {
+      c.vie += dt;
+      c.t += dt;
+      c.x += c.vx * dt;
+      c.y += Math.sin(c.t * 1.4 + c.ph) * 9 * dt;
+      c.alpha = Math.min(1, c.vie / 0.45, Math.max(0, (c.duree - c.vie) / 0.8));
+      if (c.vie > c.duree) {
+        monde.corail = null;
+        monde.prochainCorail = 60 + rnd() * 90;
+      }
+      return;
+    }
+    monde.prochainCorail -= dt;
+    if (monde.prochainCorail <= 0) {
+      var sens = rnd() < 0.5 ? 1 : -1;
+      monde.corail = {
+        x: sens > 0 ? -34 : W + 34,
+        y: 48 + rnd() * (H - 116),
+        r: 12,
+        vx: sens * (108 + rnd() * 26),
+        t: 0, vie: 0, duree: 5.2, ph: rnd() * 6.2832,
+        alpha: 0, pris: false, gonfle: 1
+      };
+      monde.prochainCorail = 60 + rnd() * 90;
+    }
+  }
+
+  function maj(dt) {
+    if (!(dt > 0)) return;
+    var t = (monde.t += dt);
+    if (monde.aimant > 0) monde.aimant = Math.max(0, monde.aimant - dt);
+    if (monde.flash > 0) monde.flash = Math.max(0, monde.flash - dt * 1.7);
+    majPlancton(dt, t);
+    majMeduses(dt, t);
+    majOndes(dt);
+    majCorail(dt);
+    tempsSauve += dt;
+    if (tempsSauve >= 20) { tempsSauve = 0; sauve(); }
+  }
+
+  /* ------------------------------------------------------------------ dessin */
+  function dessineMeduse(m, corail) {
+    var a = borne(fin(m.alpha) ? m.alpha : 1, 0, 1), i, r, puls, D, sH;
+    var tint = borne(fin(m.tint) ? m.tint : 0, 0, 1);
+    if (a <= 0.01) return;
+    puls = 1 + 0.13 * Math.sin(m.t * 2.1 + m.ph);
+    r = m.r * puls * borne(fin(m.gonfle) ? m.gonfle : 1, 0.2, 2);
+    if (!fin(r) || r <= 0) return;
+
+    /* tentacules : deux passes du même tracé (large et floue, puis fine et vive),
+       courbes de Bézier en S — jamais une droite */
+    var nT = 8, y0 = m.y + r * 0.10, passe, u, ox, oy, L, w1, w2, w3;
+    for (passe = 0; passe < 2; passe++) {
+      ctx.lineWidth = (passe ? 0.9 : 2.6) * (corail ? 1.15 : 1);
+      ctx.strokeStyle = (corail ? 'rgba(255,143,122,' : 'rgba(127,227,212,')
+        + ((passe ? 0.30 : 0.10) * a).toFixed(3) + ')';
+      ctx.beginPath();
+      for (i = 0; i < nT; i++) {
+        u = (i / (nT - 1)) - 0.5;
+        ox = m.x + u * r * 1.42;
+        oy = y0 + Math.abs(u) * r * 0.12;
+        L = r * (1.9 + 0.7 * Math.sin(m.t * 1.05 + i * 1.6 + m.ph));
+        w1 = Math.sin(m.t * 1.70 + i * 1.1 + m.ph) * r * 0.34;
+        w2 = Math.sin(m.t * 1.35 + i * 0.8 + 1.9) * r * 0.54;
+        w3 = Math.sin(m.t * 0.95 + i * 1.3) * r * 0.76;
+        ctx.moveTo(ox, oy);
+        ctx.bezierCurveTo(ox + u * r * 0.50 + w1, oy + L * 0.32,
+                          ox + u * r * 0.32 + w2, oy + L * 0.68,
+                          ox + u * r * 0.62 + w3, oy + L);
+      }
+      ctx.stroke();
+    }
+
+    /* halo de cloche (additif, superpositions de sprites, jamais de blur) */
+    sH = r * 5.6;
+    ctx.globalAlpha = (corail ? 0.30 : 0.15) * a;
+    ctx.drawImage(corail ? SP_CORAIL : SP_TEAL, m.x - sH / 2, m.y - sH / 2, sH, sH);
+    if (corail) {
+      /* la corail doit s'appeler de loin : deux halos + un liséré clair */
+      sH = r * 9.2;
+      ctx.globalAlpha = 0.20 * a;
+      ctx.drawImage(SP_CORAIL, m.x - sH / 2, m.y - sH / 2, sH, sH);
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = 'rgba(255,208,193,' + (0.5 * a).toFixed(3) + ')';
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, r * (1.03 + 0.05 * Math.sin(m.t * 3.1)), Math.PI * 1.03, Math.PI * 1.97);
+      ctx.stroke();
+    }
+
+    /* cloche : sprite de base + croisement vers le corail quand elle a assez mangé */
+    D = r * 3;
+    ctx.globalAlpha = (1 - tint) * 0.95 * a;
+    ctx.drawImage(corail ? CLOCHE_CORAIL : CLOCHE_TEAL, m.x - D / 2, m.y - D / 2, D, D);
+    if (!corail && tint > 0.02) {
+      ctx.globalAlpha = tint * 0.95 * a;
+      ctx.drawImage(CLOCHE_CORAIL, m.x - D / 2, m.y - D / 2, D, D);
+    }
+  }
+
+  function dessine() {
+    var i, p, o, m, s, al, alpha;
+
+    /* fond : la colonne d'eau monte et descend imperceptiblement (jamais figée) */
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+    var houle = -3 + Math.sin(monde.t * 0.34) * 3;
+    ctx.drawImage(FOND, 0, houle, W, H + 6);
+
+    ctx.globalCompositeOperation = 'lighter';
+    for (i = 0; i < monde.blobs.length; i++) {
+      var b = monde.blobs[i];
+      s = b.s + 24 * Math.sin(monde.t * 0.23 + b.ph);
+      var bx = b.x0 + b.ax * Math.sin(monde.t * 0.11 + b.ph);
+      var by = b.y0 + b.ay * Math.cos(monde.t * 0.09 + b.ph * 1.7);
+      ctx.globalAlpha = borne(0.055 + 0.022 * Math.sin(monde.t * 0.17 + b.ph), 0.02, 0.1);
+      ctx.drawImage(b.cor ? SP_TEAL : SP_PALE, bx - s / 2, by - s / 2, s, s);
+    }
+
+    /* plancton */
+    for (i = 0; i < monde.plancton.length; i++) {
+      p = monde.plancton[i];
+      s = p.taille * 9;
+      al = 0.34 + 0.26 * Math.sin(monde.t * 2.4 + p.ph);
+      ctx.globalAlpha = borne(al, 0.06, 0.62);
+      ctx.drawImage(p.pale ? SP_PALE : SP_TEAL, p.x - s / 2, p.y - s / 2, s, s);
+    }
+
+    /* méduses */
+    for (i = 0; i < monde.meduses.length; i++) dessineMeduse(monde.meduses[i], false);
+
+    /* méduse corail : passage rare */
+    if (monde.corail) dessineMeduse(monde.corail, true);
+
+    /* ondes */
+    for (i = 0; i < monde.ondes.length; i++) {
+      o = monde.ondes[i];
+      alpha = 1 - o.vie / o.duree;
+      if (alpha <= 0) continue;
+      var base = o.type === 'division' ? 'rgba(217,247,239,'
+               : (o.type === 'douce' ? 'rgba(127,227,212,' : 'rgba(217,247,239,');
+      ctx.lineWidth = o.type === 'division' ? 2.2 : 1.3;
+      ctx.strokeStyle = base + (0.22 * alpha * alpha).toFixed(3) + ')';
+      ctx.beginPath(); ctx.arc(o.x, o.y, o.r, 0, 6.2832); ctx.stroke();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = base + (0.13 * alpha * alpha).toFixed(3) + ')';
+      ctx.beginPath(); ctx.arc(o.x, o.y, o.r * 0.82, 0, 6.2832); ctx.stroke();
+      ctx.strokeStyle = base + (0.075 * alpha * alpha).toFixed(3) + ')';
+      ctx.beginPath(); ctx.arc(o.x, o.y, o.r * 1.17, 0, 6.2832); ctx.stroke();
+    }
+
+    /* HUD : lumière + chiffres fins */
+    var sH2 = 168;
+    ctx.globalAlpha = borne(0.11 + 0.14 * monde.flash, 0, 0.3);
+    ctx.drawImage(monde.flash > 0 ? SP_CORAIL : SP_PALE, 8 - sH2 * 0.18, 16 - sH2 * 0.46, sH2, sH2);
+
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+    var txtScore = nombre(etat.score);
+    var taille = txtScore.length <= 5 ? 44 : (txtScore.length <= 8 ? 36 : 30);
+    ctx.font = '200 ' + taille + 'px -apple-system, "Helvetica Neue", "Segoe UI", Arial, sans-serif';
+    ctx.fillStyle = 'rgba(217,247,239,0.95)';
+    ctx.globalAlpha = 0.96;
+    ctx.fillText(txtScore, 18, 52);
+
+    ctx.font = '300 11px -apple-system, "Helvetica Neue", "Segoe UI", Arial, sans-serif';
+    ctx.fillStyle = 'rgba(127,227,212,0.75)';
+    ctx.globalAlpha = 0.85;
+    ctx.fillText('record ' + nombre(etat.record), 20, 69);
+
+    if (etat.mult > 1) {
+      ctx.font = '400 13px -apple-system, "Helvetica Neue", "Segoe UI", Arial, sans-serif';
+      ctx.fillStyle = 'rgba(255,143,122,0.92)';
+      ctx.fillText('×' + etat.mult, 20, 87);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /* ------------------------------------------------------------------- taps */
+  function tape(x, y) {
+    if (!fin(x) || !fin(y)) return;
+    var i, m, p, dx, dy, d2, d, f, a, ray;
+
+    /* 1. méduse corail */
+    var c = monde.corail;
+    if (c && !c.pris) {
+      dx = x - c.x; dy = y - c.y;
+      ray = c.r * 2.6;
+      if (dx * dx + dy * dy < ray * ray) {
+        c.pris = true;
+        c.gonfle = 1.5;
+        etat.mult += 1;
+        monde.flash = 1;
+        onde(c.x, c.y, c.r * 7, 1.1, 'division');
+        for (i = 0; i < 10; i++) {
+          a = rnd() * 6.2832;
+          d = 10 + rnd() * 30;
+          monde.plancton.push(planctonNeuf(c.x + Math.cos(a) * d, c.y + Math.sin(a) * d,
+                                           Math.cos(a) * (16 + rnd() * 24),
+                                           Math.sin(a) * (16 + rnd() * 24)));
+        }
+        while (monde.plancton.length > 150) monde.plancton.shift();
+        sauve();
+        return;
+      }
+    }
+
+    /* 2. une méduse : elle gonfle et lâche une nuée */
+    for (i = 0; i < monde.meduses.length; i++) {
+      m = monde.meduses[i];
+      if (m.mort) continue;
+      dx = x - m.x; dy = y - (m.y - m.r * 0.3);
+      ray = m.r * 1.6 + 4;
+      if (dx * dx + dy * dy < ray * ray) {
+        if (m.repos > 0) { onde(m.x, m.y + m.r * 0.2, m.r * 2.2, 0.55, 'douce'); return; }
+        gonfleMeduse(m);
+        return;
+      }
+    }
+
+    /* 3. l'eau : onde + poussée du plancton, aimantation vers les méduses */
+    onde(x, y, 108, 1.05, 'tap');
+    monde.aimant = 1.7;
+    for (i = 0; i < monde.plancton.length; i++) {
+      p = monde.plancton[i];
+      dx = p.x - x; dy = p.y - y;
+      d2 = dx * dx + dy * dy;
+      if (d2 < 108 * 108) {
+        d = Math.sqrt(d2) + 0.01;
+        f = (1 - d / 108) * 82;
+        p.vx += (dx / d) * f;
+        p.vy += (dy / d) * f;
+      }
+    }
+  }
+
+  function pointDe(ev) {
+    var t = ev;
+    if (ev.touches && ev.touches.length) t = ev.touches[0];
+    else if (ev.changedTouches && ev.changedTouches.length) t = ev.changedTouches[0];
+    var r = CV.getBoundingClientRect ? CV.getBoundingClientRect() : null;
+    var lw = (r && r.width) || W, lh = (r && r.height) || H;
+    var lx = (r && r.left) || 0, ly = (r && r.top) || 0;
+    var cx = typeof t.clientX === 'number' ? t.clientX : (lx + lw * 0.5);
+    var cy = typeof t.clientY === 'number' ? t.clientY : (ly + lh * 0.5);
+    return { x: (cx - lx) * (W / lw), y: (cy - ly) * (H / lh) };
+  }
+
+  var geste = function (ev) {
+    if (ev && ev.preventDefault) ev.preventDefault();
+    var pt = pointDe(ev || {});
+    tape(pt.x, pt.y);
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+  };
+  var nomEvt = (typeof window !== 'undefined' && window.PointerEvent) ? 'pointerdown'
+             : (('ontouchstart' in window) ? 'touchstart' : 'mousedown');
+  CV.addEventListener(nomEvt, geste, { passive: false });
+
+  /* ------------------------------------------------------- persistance KV */
+  function sauve() {
+    if (!CLE) return;
+    try {
+      var corps = JSON.stringify({
+        highScore: Math.floor(etat.record),
+        scoreSession: Math.floor(etat.score),
+        multiplicateur: Math.floor(etat.mult),
+        nbMeduses: Math.floor(etat.cible),
+        graine: etat.graine >>> 0
+      });
+      var p = fetch(KV, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: corps,
+        keepalive: true
+      });
+      if (p && p.catch) p.catch(function () {});
+    } catch (e) { /* jamais bloquant */ }
+  }
+
+  function charge() {
+    if (!CLE) return;
+    try {
+      var p = fetch(KV, { method: 'GET' });
+      if (!p || !p.then) return;
+      p.then(function (r) { return r && r.json ? r.json() : null; })
+       .then(function (d) {
+          if (!d || typeof d !== 'object') return;
+          var hs = Number(d.highScore), ss = Number(d.scoreSession);
+          var mu = Number(d.multiplicateur), nm = Number(d.nbMeduses);
+          var gr = Number(d.graine);
+          if (fin(hs) && hs > etat.record) etat.record = hs;
+          if (fin(ss) && ss > etat.score) etat.score = ss;
+          if (etat.score > etat.record) etat.record = etat.score;
+          if (fin(mu)) etat.mult = Math.max(1, Math.floor(mu));
+          if (fin(nm)) etat.cible = Math.round(borne(nm, 2, 4));
+          if (fin(gr)) etat.graine = gr >>> 0;
+        })
+       .catch(function () {});
+    } catch (e) { /* jamais bloquant */ }
+  }
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pagehide', sauve);
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'hidden') sauve();
+    });
+  }
+
+  /* ------------------------------------------------------------ peuplement */
+  (function initialise() {
+    var i;
+    for (i = 0; i < etat.cible; i++) {
+      monde.meduses.push(meduseNeuve(
+        (0.22 + 0.56 * rnd()) * W,
+        (0.22 + 0.56 * rnd()) * H,
+        9 + rnd() * 3.4
+      ));
+    }
+    for (i = 0; i < CIBLE_P; i++) {
+      monde.plancton.push(planctonNeuf(rnd() * W, rnd() * H,
+                                       (rnd() - 0.5) * 10, (rnd() - 0.5) * 8));
+    }
+  })();
+
+  charge();
+
+  if (typeof window !== 'undefined') {
+    window.__maree = { etat: etat, monde: monde, tape: tape, maj: maj, dessine: dessine };
+  }
+
+  /* ------------------------------------------------------------------ boucle */
+  var dernier = 0, acc = 0, PAS = 1 / 31, demarre = false;
+  function boucle(ts) {
+    requestAnimationFrame(boucle);
+    if (typeof ts !== 'number' || !fin(ts)) ts = dernier + 33.3;
+    if (!demarre) {
+      demarre = true;
+      dernier = ts;
+      maj(0.016);
+      dessine();
+      return;
+    }
+    var dt = (ts - dernier) / 1000;
+    dernier = ts;
+    if (!fin(dt) || dt <= 0) return;
+    if (dt > 0.12) dt = 0.12;
+    acc += dt;
+    if (acc < PAS) return;
+    var pas = Math.min(0.08, acc);
+    acc = 0;
+    maj(pas);
+    dessine();
+  }
+  requestAnimationFrame(boucle);
+})();
+</script>
+</body>
+</html>

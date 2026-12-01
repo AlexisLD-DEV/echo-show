@@ -1,0 +1,8 @@
+{
+  "nom": "Dupliquer écran",
+  "ico": "📺",
+  "desc": "Duplique le PC, un écran ou une fenêtre",
+  "ordre": 2,
+  "cat": "pc",
+  "fichier": "index.html"
+}

@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Société</title>
+<style>
+  :root { --fond:#0a0c11; --carte:#151a24; --bord:#242e3d; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; background:var(--fond); overflow:hidden;
+              font-family:"Roboto","Segoe UI",sans-serif; color:#e9eef7; user-select:none; }
+  #scene { position:fixed; inset:0; display:flex; flex-direction:column; }
+  #haut { display:flex; align-items:center; justify-content:space-between; padding:10px 16px 0; }
+  #titre { font-size:12px; letter-spacing:2px; color:#8b97ab; text-transform:uppercase; }
+  #ambiance { display:flex; align-items:center; gap:8px; font-size:11.5px; color:#7f8ca1; }
+  #jauge { width:110px; height:6px; border-radius:3px; background:#1d2632; overflow:hidden; }
+  #jauge b { display:block; height:100%; width:20%; background:linear-gradient(90deg,#3d7dd8,#d8a03d,#d8503d);
+             transition:width 1.2s ease, background .8s ease; }
+
+  #tribune { display:flex; gap:6px; padding:8px 16px 4px; justify-content:center; }
+  .perso { flex:1; max-width:210px; background:var(--carte); border:1px solid var(--bord);
+           border-radius:14px; padding:7px 8px; display:flex; align-items:center; gap:8px;
+           transition:transform .25s, border-color .3s, box-shadow .3s; }
+  .perso.parle { transform:translateY(-3px); border-color:var(--ton);
+                 box-shadow:0 8px 22px -8px var(--ton); }
+  .tete { width:30px; height:30px; border-radius:50%; flex:none; position:relative;
+          background:radial-gradient(circle at 34% 30%, #fff6, transparent 60%), var(--ton); }
+  .tete:before, .tete:after {                 /* deux yeux, et une bouche qui suit l'humeur */
+    content:""; position:absolute; top:11px; width:3px; height:3px; border-radius:50%; background:#0b0e14;
+  }
+  .tete:before { left:8px; } .tete:after { right:8px; }
+  .perso.parle .tete:before, .perso.parle .tete:after { animation: cligne 2.6s infinite; }
+  @keyframes cligne { 0%,92%,100% { transform:scaleY(1); } 96% { transform:scaleY(.2); } }
+  .nom { font-size:12px; font-weight:600; }
+  .role { font-size:9.5px; color:#7f8ca1; }
+  .humeur { margin-left:auto; font-size:9.5px; color:#8b97ab; }
+
+  #fil { flex:1; overflow:hidden; padding:6px 18px 10px; display:flex; flex-direction:column;
+         justify-content:flex-end; gap:6px; }
+  .bulle { max-width:76%; padding:7px 11px; border-radius:13px; font-size:13px; line-height:1.25;
+           background:var(--carte); border:1px solid var(--bord);
+           animation: monte .45s cubic-bezier(.2,.8,.2,1) both; }
+  .bulle.gauche { align-self:flex-start; border-bottom-left-radius:4px; }
+  .bulle.droite { align-self:flex-end; border-bottom-right-radius:4px; background:#1b2230; }
+  .bulle b { font-size:10.5px; letter-spacing:.6px; display:block; margin-bottom:2px; }
+  .bulle.cri { font-weight:600; }
+  .bulle.cri:after { content:" !"; }
+  @keyframes monte { from { opacity:0; transform:translateY(10px) scale(.98); }
+                     to { opacity:1; transform:none; } }
+  .conclusion { align-self:stretch; max-width:94%; background:#101a2b; border:1px solid #2f4a72;
+                border-left:3px solid #8fd0ff; border-radius:12px; padding:8px 12px;
+                font-size:12.5px; line-height:1.34; color:#dce8f7;
+                animation: monte .5s cubic-bezier(.2,.8,.2,1) both; }
+  .conclusion b { color:#8fd0ff; letter-spacing:.5px; font-size:10.5px; margin-right:2px; }
+  #bas { padding:6px 18px 12px; display:flex; justify-content:space-between; align-items:center;
+         font-size:10.5px; color:#5d6b7d; }
+  #video { color:#8b97ab; }
+</style>
+</head>
+<body>
+<div id="scene">
+  <div id="haut">
+    <div id="titre">Micro-société</div>
+    <div id="ambiance"><span id="mot">calme</span><div id="jauge"><b id="niveau"></b></div></div>
+  </div>
+  <div id="tribune"></div>
+  <div id="fil"></div>
+  <div id="bas"><span id="lieu">le salon</span><span id="video">—</span></div>
+</div>
+
+<script>
+(function () {
+  var CLE = new URLSearchParams(location.search).get("k") || "";
+  var BASE = location.pathname.replace(/\/apps\/.*$/, "").replace(/\/$/, "");
+  var A = BASE + "/a/" + encodeURIComponent(CLE);
+  var elTribune = document.getElementById("tribune");
+  var elFil = document.getElementById("fil");
+  var elNiveau = document.getElementById("niveau");
+  var elMot = document.getElementById("mot");
+  var elLieu = document.getElementById("lieu");
+  var etat = { scene: null, i: 0, vu: 0, minuteur: null, conclue: false };
+
+  function humeurMot(t) {
+    return t < 25 ? "calme" : t < 45 ? "tendu" : t < 70 ? "vif" : t < 88 ? "orageux" : "explosif";
+  }
+
+  function peindrePersonnages(persos) {
+    elTribune.innerHTML = "";
+    persos.forEach(function (p) {
+      var d = document.createElement("div");
+      d.className = "perso";
+      d.dataset.nom = p.nom;
+      d.style.setProperty("--ton", p.ton || "#4a6fa5");
+      d.innerHTML = '<div class="tete"></div><div><div class="nom">' + p.nom +
+                    '</div><div class="role">' + (p.role || "") + '</div></div>' +
+                    '<div class="humeur"></div>';
+      elTribune.appendChild(d);
+    });
+  }
+
+  function bulle(replique) {
+    var b = document.createElement("div");
+    var perso = (etat.scene.persos || []).filter(function (p) { return p.nom === replique.q; })[0] || {};
+    var gauche = ((etat.scene.persos || []).indexOf(perso) % 2) === 0;
+    b.className = "bulle " + (gauche ? "gauche" : "droite") + (replique.cri ? " cri" : "");
+    b.style.borderColor = perso.ton ? perso.ton + "66" : "";
+    b.innerHTML = '<b style="color:' + (perso.ton || "#8b97ab") + '">' + replique.q + '</b>' + replique.t;
+    if (replique.cri) b.textContent = b.textContent;   // le point d'exclamation est en CSS
+    elFil.appendChild(b);
+    while (elFil.children.length > 6) elFil.removeChild(elFil.firstChild);
+    // met en avant celui qui parle
+    Array.prototype.forEach.call(elTribune.children, function (el) {
+      el.classList.toggle("parle", el.dataset.nom === replique.q);
+    });
+  }
+
+  /* Affiche les répliques au fil de l'eau : le service écrit le fichier pendant que les
+     personnages parlent, on ajoute seulement ce qui est nouveau. */
+  function pomper() {
+    var s = etat.scene;
+    if (!s || !s.repliques) return;
+    if (etat.vu >= s.repliques.length) { etat.minuteur = null; return; }
+    var r = s.repliques[etat.vu];
+    bulle(r);
+    var tension = (r.tension != null) ? r.tension : (s.tension || 30);
+    elNiveau.style.width = Math.max(4, Math.min(100, tension)) + "%";
+    elMot.textContent = humeurMot(tension);
+    document.getElementById("video").textContent = (s.sujet ? "" : "") +
+      (etat.vu + 1) + "/" + s.repliques.length;
+    etat.vu++;
+    var pause = 1500 + Math.min(2200, r.t.length * 45);
+    etat.minuteur = setTimeout(pomper, pause);
+  }
+
+  /* La synthèse : la réponse rendue à celui qui a posé la question. */
+  function afficherConclusion(t) {
+    if (etat.conclue || !t) return;
+    etat.conclue = true;
+    var d = document.createElement("div");
+    d.className = "conclusion";
+    d.innerHTML = t.split("\n").filter(function (l) { return l.trim(); }).map(function (l) {
+      var m = l.match(/^\s*([A-ZÉÈÀÔÎ]{4,12})\s*:\s*(.+)$/);
+      return m ? "<b>" + m[1] + "</b> " + m[2] : l;
+    }).join("<br>");
+    elFil.appendChild(d);
+    while (elFil.children.length > 5) elFil.removeChild(elFil.firstChild);
+    document.getElementById("video").textContent = "réponse";
+  }
+
+  function charger() {
+    fetch(A + "/kv/societe", { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (s) {
+        if (!s || !s.repliques || !s.repliques.length) return;
+        if (!etat.scene || etat.scene.ts !== s.ts) {        // nouvelle scène : on repart à zéro
+          etat.scene = s;
+          etat.vu = 0;
+          clearTimeout(etat.minuteur);
+          etat.minuteur = null;
+          elFil.innerHTML = "";
+          etat.conclue = false;
+          peindrePersonnages(s.persos || []);
+          if (s.sujet) document.getElementById("titre").textContent = s.sujet.slice(0, 90);
+          elLieu.textContent = s.lieu || "le salon";
+          pomper();
+          if (s.conclusion && etat.vu >= s.repliques.length) afficherConclusion(s.conclusion);
+          return;
+        }
+        etat.scene = s;                                     // même scène : nouvelles répliques ?
+        if (!etat.minuteur) pomper();
+        if (s.conclusion && etat.vu >= s.repliques.length) afficherConclusion(s.conclusion);
+      })
+      .catch(function () {});
+  }
+
+  charger();
+  setInterval(charger, 2000);           // les répliques arrivent en direct
+}());
+</script>
+</body>
+</html>

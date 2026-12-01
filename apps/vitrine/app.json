@@ -1,0 +1,9 @@
+{
+  "nom": "Vitrine",
+  "ico": "🖼️",
+  "desc": "Texte, photos et vocal envoyés sur le canal",
+  "ordre": 21,
+  "fichier": "index.html",
+  "cache": true,
+  "cat": "masque"
+}
