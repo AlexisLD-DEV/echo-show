@@ -46,7 +46,7 @@ Les catégories sont `pc` (« Piloter l’ordinateur »), `jour` (« Au quotidie
 | `affiche` | Affichage † | `masque` | — | aucun | Affiche à la demande une image ou une page transmise au lanceur. |
 | `vitrine` | Vitrine † | `masque` | — | `vitrine` (file temporaire, lecture) | Affiche les lots de texte, de photos et de messages vocaux transmis par le pont. |
 
-`launcher` est l’accueil et est exclu par le scanner. `societe-web` et `testcookie` n’ont pas d’`app.json`. Les manifestes de `cam` et `salles` ne déclarent que `fichier`, mais sont acceptés par le scanner : celui-ci fournit leur nom, leur icône et leur ordre par défaut. Les copies versionnées référencées par les manifestes ne sont pas présentes dans cet arbre source, y compris celles de `cam` et `salles` ; leur présence en service n’a pas été vérifiée. Le lanceur ne se rabat sur `index.html` que si `fichier` est absent ou vide, pas si le fichier indiqué renvoie une 404.
+`launcher` est l’accueil et est exclu par le scanner. `societe-web` et `testcookie` n’ont pas d’`app.json`. Les manifestes de `cam` et `salles` ne déclarent que `fichier`, mais sont acceptés par le scanner : celui-ci fournit leur nom, leur icône et leur ordre par défaut. **Dans cet arbre, tous les manifestes pointent sur `index.html`** : les copies horodatées (`app-<n>.html`) sont produites par `deploie-app.sh` au moment du déploiement et ne sont pas versionnées. En service, `app.json` porte donc un nom de fichier différent, et le lanceur ne se rabat sur `index.html` que si `fichier` est absent ou vide — pas si le fichier indiqué renvoie une 404.
 
 ## Fiches — Piloter l’ordinateur (`pc`)
 
