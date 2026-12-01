@@ -73,8 +73,8 @@ L'application **Agents** lit l'état des sessions d'assistants qui tournent sur 
 
 | | |
 |---|---|
-| ![Galerie de cadres et de mondes](docs/screenshots/tableau.png) | ![Détail du PC](docs/screenshots/pc.png) |
-| **Galerie** — 22 cadres, jeux, mondes et outils, une tuile par élément, sans défilement | **PC** — disques, mémoire, températures, publiés toutes les dix secondes |
+| ![Galerie de cadres et de mondes](docs/screenshots/tableau.png) | ![État de l'appareil](docs/screenshots/systeme.png) |
+| **Galerie** — 22 cadres, jeux, mondes et outils, une tuile par élément, sans défilement | **Système** — appareil, batterie, latence réelle du pont et de l'agent |
 
 Et deux autres, parmi les vingt-cinq : **Orbite** (système solaire néon qui vit seul) et **Iceberg** (esquive de cacas de pigeons, pilotable au doigt, au clavier ou à la voix).
 
@@ -243,6 +243,13 @@ The **Agents** application reads the state of assistant sessions running on the 
 ![PC control panel](docs/screenshots/pilote.png)
 
 **Computer** arranges windows, mutes, locks the session or turns the screen off. The PC publishes its metrics every ten seconds; the screen shows its state at the top of the menu (`PC · 17 % · 9.1 GB`).
+
+### The gallery and the state of the machines
+
+| | |
+|---|---|
+| ![Frames and worlds gallery](docs/screenshots/tableau.png) | ![Device state](docs/screenshots/systeme.png) |
+| **Gallery** — 22 frames, games, worlds and tools, one tile per item, no scrolling | **System** — device, battery, measured latency of the bridge and the agent |
 
 And two more, out of twenty-five: **Orbit** (a neon solar system that lives on its own) and **Iceberg** (dodging pigeon droppings, playable with touch, keyboard or voice).
 
